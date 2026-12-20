@@ -1,0 +1,1081 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Хаб · панель</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0e1116;--panel:#161b22;--line:#262d38;--text:#e6edf3;--dim:#8b96a5;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--run:#58a6ff;--accent:#a371f7}
+:root[data-theme="light"]{--bg:#f3f5f8;--panel:#fff;--line:#d9dee6;--text:#18202b;--dim:#5b6676;--ok:#1a7f37;--warn:#9a6700;--bad:#cf222e;--run:#0969da;--accent:#8250df}
+*{box-sizing:border-box;margin:0}
+html{font-size:min(calc(100vw/160),calc(100vh/90));background:var(--bg)}
+body{width:160rem;height:100vh;margin:0 auto;padding:1rem;background:var(--bg);color:var(--text);font:1.3rem/1.3 "Segoe UI",system-ui,sans-serif;overflow:hidden;display:grid;grid-template-rows:4rem 1fr;gap:1rem}
+header{display:flex;align-items:center;gap:2rem;padding:0 1.2rem;background:var(--panel);border:1px solid var(--line);border-radius:.6rem}
+header h1{font-size:2.2rem;font-weight:600}
+header .sp{flex:1}
+.pill{padding:.2rem .8rem;border-radius:2rem;border:1px solid var(--line);font-size:1.2rem;color:var(--dim)}
+.pill b{color:var(--text)}
+.link{display:inline-flex;align-items:center;gap:.7rem;font-size:1.6rem;font-weight:600;padding:.3rem 1.3rem;color:var(--text)}
+.link i{width:1.7rem;height:1.7rem;border-radius:50%;background:var(--dim);flex:none}
+.link.ok i{background:var(--ok);box-shadow:0 0 .8rem var(--ok)}
+.link.warn{border-color:var(--warn)}.link.warn i{background:var(--warn);box-shadow:0 0 .8rem var(--warn)}
+.link.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 22%,transparent);color:var(--bad)}.link.bad i{background:var(--bad);box-shadow:0 0 .8rem var(--bad)}
+body.dead main{opacity:.3;filter:grayscale(1)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 78rem;gap:1rem;min-height:0}
+.col{display:grid;gap:1rem;min-height:0}
+.left{grid-template-rows:5.2fr 3.6fr 3.2fr}.right{grid-template-rows:auto auto minmax(0,1fr)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:.6rem;padding:.8rem 1.1rem;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+h2{font-size:1.25rem;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;margin-bottom:.5rem;display:flex;justify-content:space-between;flex:none}
+h2 small{text-transform:none;letter-spacing:0;font-weight:400;font-size:1.05rem}
+.body{flex:1;min-height:0;overflow:auto}
+#repairs .rp{display:grid;grid-template-columns:11rem minmax(0,1fr) auto;gap:.6rem;align-items:center;padding:.15rem 0;border-top:1px solid var(--line);font-size:1.05rem}
+#repairs .rp:first-child{border-top:0}#repairs .st{display:block;overflow:hidden;text-overflow:ellipsis;font-size:.95rem;padding:0 .45rem;border-radius:.3rem;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+#repairs .st.ready{color:var(--warn);border-color:var(--warn)}#repairs .st.att{color:var(--bad);border-color:var(--bad)}
+#repairs .rl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#repairs .sub{color:var(--dim);font-size:.9rem}
+#repairs button{font:inherit;font-size:1rem;line-height:1.1;padding:.1rem .6rem;border-radius:.4rem;border:1px solid var(--line);background:var(--panel);color:var(--text);cursor:pointer;margin-left:.3rem}
+#repairs button.go{border-color:var(--ok);color:var(--ok)}#repairs button.no{border-color:var(--bad);color:var(--bad)}#repairs button.armed{background:var(--warn);color:#000;border-color:var(--warn)}
+#repairs .err{color:var(--bad);font-size:.95rem;padding:.2rem 0}
+#repairs .rp.clk{cursor:pointer}#repairs .rp.clk:hover{background:color-mix(in srgb,var(--run) 10%,transparent)}
+#plans table{width:100%;border-collapse:collapse}
+#plans td{padding:.35rem .5rem;border-top:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22rem;font-size:1.05rem}
+#plans td:first-child{color:var(--dim);font-size:.95rem;max-width:5.5rem}
+#plans .dec{color:var(--warn);font-weight:600}
+#plans .ok{color:var(--ok)}#plans .bad{color:var(--bad)}#plans .run{color:var(--run)}#plans .dim{color:var(--dim)}
+#card{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
+#card[hidden]{display:none}
+#card .box{width:96rem;max-width:94vw;max-height:84vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:.8rem;padding:1.6rem 2rem;font-size:1.3rem}
+#repsec{max-height:20rem}
+#card .box.ctl{width:74rem;max-height:94vh;padding:1rem 1.6rem;overflow:auto}
+#card .cg{display:grid;grid-template-columns:22rem 1fr 1fr;gap:.8rem;align-items:center;margin:.3rem 0;padding:.25rem .5rem;border-radius:1rem}
+#card .cg.hl{outline:3px solid var(--run);background:color-mix(in srgb,var(--run) 10%,transparent)}
+#card .cg .gt{font-size:2.1rem;color:var(--text);font-weight:600;line-height:1.1}
+#card .cb{font:inherit;font-size:1.8rem;font-weight:600;min-height:5.6rem;padding:.8rem 1rem;border-radius:1rem;border:2px solid var(--line);background:var(--bg);color:var(--dim);cursor:pointer;display:flex;align-items:center;gap:1rem;text-align:left;line-height:1.15}
+#card .cb svg{width:3.8rem;height:3.8rem;flex:none;opacity:.5;filter:grayscale(1)}
+#card .cb small{display:block;font-size:1.05rem;font-weight:400;color:var(--dim)}
+#card .cb.on.brick{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 22%,var(--bg));color:var(--text)}
+#card .cb.on.road{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 22%,var(--bg));color:var(--text)}
+#card .cb.on svg{opacity:1;filter:none}
+#card .cb:disabled{opacity:.4}
+#card .modes{display:flex;gap:1rem;margin:.6rem 0 0 0}
+#card .modes .cb{min-height:5rem;min-width:24rem;justify-content:center;font-size:1.5rem}
+#card .modes .cb.on{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 22%,var(--bg));color:var(--text)}
+#card h3{font-size:1.9rem;font-weight:600;margin-bottom:.3rem}#card .meta{color:var(--dim);font-size:1.1rem;margin-bottom:1rem}
+#card h4{font-size:1.05rem;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:1rem 0 .3rem}
+#card .tl{display:grid;grid-template-columns:7rem 1fr;gap:.2rem .8rem;font-size:1.15rem}#card .tl span:nth-child(odd){color:var(--dim)}
+#card pre{white-space:pre-wrap;word-break:break-word;font:1.05rem/1.35 Consolas,monospace;background:var(--bg);border:1px solid var(--line);border-radius:.4rem;padding:.6rem .8rem;max-height:14rem;overflow:auto}
+#card .acts{display:flex;gap:1rem;margin-top:1.4rem;flex-wrap:wrap}
+#card .acts button{font:inherit;font-size:1.25rem;padding:.55rem 1.3rem;border-radius:.5rem;border:1px solid var(--line);background:var(--bg);color:var(--text);cursor:pointer;text-align:left}
+#card .acts button small{display:block;font-size:.95rem;color:var(--dim)}
+#card .acts button.go{border-color:var(--run);color:var(--run)}#card .acts button.no{border-color:var(--bad);color:var(--bad)}#card .acts button.armed{background:var(--warn);color:#000;border-color:var(--warn)}
+#card .acts button.armed small{color:#000}#card .err{color:var(--bad);margin-top:.8rem}
+tr.jk{cursor:pointer}tr.jk:hover td{background:color-mix(in srgb,var(--run) 10%,transparent)}
+#card .kv{display:grid;grid-template-columns:15rem 1fr;gap:.25rem 1rem;font-size:1.15rem}#card .kv>span:nth-child(odd){color:var(--dim)}
+#card .jl{color:var(--run);cursor:pointer;font-family:Consolas,monospace;text-decoration:underline dotted;margin-right:.8rem}
+#card ul{margin:.1rem 0 0 1.4rem;font-size:1.15rem}#card .note{color:var(--dim);font-size:1rem;margin-top:.3rem}
+#card .x{float:right;cursor:pointer;font-size:2rem;line-height:1;color:var(--dim)}
+#load{flex:none;margin-top:.2rem;border-top:1px solid var(--line);padding-top:.3rem}
+#load .cap{display:flex;justify-content:space-between;font-size:.95rem;color:var(--dim);margin-bottom:.1rem}
+#load svg{display:block;width:100%;height:3.6rem}
+.body::-webkit-scrollbar{width:.7rem;height:.7rem}.body::-webkit-scrollbar-thumb{background:var(--line);border-radius:.4rem}
+table{border-collapse:collapse;width:100%}
+th{font-weight:500;color:var(--dim);text-align:left;font-size:1.05rem;padding:.2rem .45rem .4rem;position:sticky;top:0;background:var(--panel);z-index:2;vertical-align:bottom}
+td{padding:.32rem .45rem;border-top:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:30rem}
+td.n,th.n{text-align:right}
+#runq td{max-width:16rem}
+.mono{font-family:Consolas,monospace;font-size:1.15rem}
+.dim{color:var(--dim)}
+.chip{display:inline-block;min-width:2.1rem;text-align:center;padding:.02rem .5rem;margin-right:.3rem;border-radius:.4rem;font-weight:600;font-size:1.25rem}
+.c-run{background:color-mix(in srgb,var(--run) 28%,transparent);color:var(--run)}
+.c-queue{background:color-mix(in srgb,var(--warn) 28%,transparent);color:var(--warn)}
+.c-ok{background:color-mix(in srgb,var(--ok) 25%,transparent);color:var(--ok)}
+.c-bad{background:color-mix(in srgb,var(--bad) 28%,transparent);color:var(--bad)}
+.legend{display:flex;gap:1.6rem;align-items:center;flex-wrap:wrap;margin-top:.5rem;font-size:1.05rem;color:var(--dim);flex:none}
+.legend .chip{min-width:1.8rem;margin-right:.4rem;font-size:1.05rem}
+.bar{height:1rem;background:var(--line);border-radius:.5rem;position:relative;overflow:hidden}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:.5rem}
+.bar b{position:absolute;top:-1px;bottom:-1px;width:3px;background:var(--text);opacity:.8}
+.g-green{background:var(--ok)}.g-yellow{background:var(--warn)}.g-under{background:var(--run)}.g-nofc{background:var(--dim)}.g-red{background:var(--bad)}.g-exhausted{background:var(--bad)}.g-unknown{background:var(--dim)}
+.lim{display:grid;grid-template-columns:30rem minmax(0,1fr);gap:.8rem;align-items:center;padding:.18rem 0;border-top:1px solid var(--line)}
+.who{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:0 .3rem}
+.who .nm{flex:1 1 8rem;min-width:5rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who .blk{margin:0}.who .pin{display:inline-flex;align-items:center;margin:0}
+.who input{display:none}
+.who .gsp{width:1.2rem;flex:none}
+.ic{width:2.6rem;height:2.6rem;display:block;opacity:.5;filter:grayscale(1)}
+.blk.on .ic{opacity:1;filter:drop-shadow(0 0 .45rem #f85149)}
+.pin.on .ic{opacity:1;filter:drop-shadow(0 0 .45rem #f9c300)}
+.blk .t,.pin .t{font-size:1.1rem;margin-left:.3rem}
+.who .blk,.who .pin{display:inline-flex;align-items:center;position:relative;padding:.1rem .4rem;border-radius:.8rem;cursor:pointer}
+.who .blk,.who .pin{pointer-events:none}
+.who[data-prov]{cursor:pointer}
+.who .blk.on{background:color-mix(in srgb,var(--bad) 24%,transparent)}
+.who .pin.on{background:color-mix(in srgb,var(--warn) 24%,transparent)}
+.lim:first-child{border-top:0}
+.wins{display:grid;grid-auto-flow:column;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.2rem;align-items:center}
+.w{display:grid;grid-template-columns:2.6rem minmax(3rem,1fr) 3.1rem 9.2rem;grid-template-areas:"l b p m";column-gap:.4rem;align-items:center}
+.w .wn{grid-area:l;color:var(--dim);font-size:1.05rem}.w .bar{grid-area:b;height:.8rem}.w .pc{grid-area:p;text-align:right;font-size:1.35rem;font-weight:600;line-height:1}
+.w .meta{grid-area:m;font-size:.9rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pin{display:block;font-size:.95rem;font-weight:400;color:var(--dim);margin-top:.05rem;cursor:pointer;white-space:nowrap}.pin input{vertical-align:-.1rem;margin-right:.25rem}.blk{display:inline-block;font-size:.95rem;color:var(--dim);margin-left:.9rem;cursor:pointer;white-space:nowrap}.blk input{vertical-align:-.1rem;margin-right:.25rem}.blk.on{color:var(--bad);font-weight:600}
+.lim.stopped .w,.nodata.stopped .nt{opacity:.45}
+.pin.on{color:var(--warn)}.pin.off{opacity:.35;cursor:not-allowed}.pin .sl{display:inline-flex;margin-left:.4rem;border:1px solid var(--line);border-radius:1rem;overflow:hidden}.pin .sl b{padding:0 .5rem;cursor:pointer;font-weight:400}.pin .sl b.a{background:var(--warn);color:#000}
+.lim .nm{font-size:1.2rem;font-weight:600;line-height:1.1}
+.nodata{display:grid;grid-template-columns:30rem minmax(0,1fr);gap:.8rem;align-items:center;padding:.18rem 0;border-top:1px solid var(--line);color:var(--dim);font-size:1rem}
+.nodata .nm{color:var(--text);font-size:1.2rem;font-weight:600;line-height:1.1}
+.nodata .nt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lim-sep{margin:.5rem 0 .1rem;padding-top:.35rem;border-top:1px dashed var(--line);font-size:.95rem;color:var(--dim)}
+.gate{flex:none;font-size:.95rem;padding:0 .5rem;border-radius:.3rem;border:1px solid var(--line);font-weight:400}
+button.gate.spendbtn{cursor:pointer;background:transparent;color:var(--text);font-family:inherit}
+.gate.closed{color:var(--warn)}.gate.open{color:var(--ok)}.gate.bad{color:var(--bad);border-color:var(--bad);font-weight:600}
+.spark{display:flex;align-items:flex-end;gap:1px;height:.9rem}
+.spark i{flex:1;background:var(--accent);opacity:.85;min-height:2px;border-radius:1px}
+.tokrow{display:grid;grid-template-columns:11rem 1fr 6rem 6.5rem;gap:.6rem;align-items:center;padding:.03rem 0;border-top:1px solid var(--line)}
+.tokrow.h{border-top:0;color:var(--dim);font-size:1rem;padding-bottom:.1rem}
+.tkwrap{display:grid;grid-template-columns:30rem minmax(0,1fr);gap:1.4rem}
+.t5h{font-size:1rem;color:var(--dim);text-transform:uppercase;letter-spacing:.05em;margin:.1rem 0 .15rem}.t5h:not(:first-child){margin-top:.5rem}
+.t5{display:flex;justify-content:space-between;gap:.8rem;padding:.05rem .4rem;font-size:1.05rem;line-height:1.25;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 30%,transparent) var(--p),transparent var(--p));border-radius:.2rem;margin-bottom:1px}
+.t5 span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.t5 b{flex:none}
+.t5n{color:var(--dim);font-size:.8rem;margin-top:.25rem;line-height:1.25}
+.tokrow .nm{font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tokrow .v{text-align:right;font-size:1.1rem;font-weight:600}
+.tokrow .v small{display:inline;margin-left:.4rem;font-weight:400;font-size:.9rem;color:var(--dim)}
+.empty{color:var(--dim);padding:.6rem 0}
+.prog{width:10rem}
+.badge{font-size:1rem;padding:0 .4rem;border-radius:.3rem;border:1px solid var(--line);color:var(--dim)}
+.badge.loop{color:var(--bad);border-color:var(--bad)}
+th.line{white-space:normal;max-width:19rem;min-width:15rem;line-height:1.2}
+th.line b{display:block;font-weight:600;color:var(--text);font-size:1.1rem;word-break:break-all}
+th.line span{display:-webkit-box;font-weight:400;font-size:.95rem;color:var(--dim);overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+th.line.nt b{color:var(--dim);font-style:italic;font-weight:500}
+td.agent{position:sticky;left:0;background:var(--panel);z-index:1;font-weight:600}
+th.agent{left:0;z-index:3}
+#origin td{max-width:15rem;padding:.22rem .45rem}
+
+/* HABIBI_UI_VISUAL_HIERARCHY_20261103 — live functional dashboard, not a mock-up.
+   All controls and renderers retained; only density, typography and hierarchy change. */
+:root{
+ --bg:#0c121b;--panel:#17212d;--line:#303e4e;--text:#eef3f9;
+ --dim:#9fb0c4;--ok:#53caa0;--warn:#f0bf6a;--bad:#ff8180;
+ --run:#78b7f0;--accent:#a8a0ee;
+}
+:root[data-theme="light"]{
+ --bg:#edf2f8;--panel:#fff;--line:#d9e1ec;--text:#1f2b39;
+ --dim:#52667b;--ok:#167b58;--warn:#a26715;--bad:#bf3944;
+ --run:#246eaa;--accent:#7265be;
+}
+body{
+ padding:.75rem;gap:.72rem;grid-template-rows:3.8rem 1fr;
+ font:1.13rem/1.27 "Segoe UI",system-ui,sans-serif;
+}
+header{
+ gap:.54rem;padding:0 .8rem;border-radius:.65rem;
+ background:var(--panel);min-width:0;
+}
+header h1{font-size:1.52rem;letter-spacing:-.03em;font-weight:700;white-space:nowrap;margin-right:.28rem}
+header .sp{flex:1 1 auto;min-width:.1rem}
+header .pill{
+ border-radius:.45rem;font-size:.99rem;line-height:1.15;padding:.26rem .55rem;
+ white-space:nowrap;max-width:29rem;overflow:hidden;text-overflow:ellipsis;
+}
+header .link{
+ display:inline-flex;gap:.4rem;align-items:center;min-height:1.72rem;
+ font-size:.99rem;font-weight:650;text-decoration:none;
+}
+header .link i{width:.65rem;height:.65rem;box-shadow:none!important;flex:none}
+header .link.bad{background:color-mix(in srgb,var(--bad) 11%,var(--panel))}
+header .link.warn{background:color-mix(in srgb,var(--warn) 8%,var(--panel))}
+header .link.ok{border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
+header .link:hover{outline:1px solid var(--run)}
+header a.nisaba-marker{max-width:21rem;flex:none;font-variant-numeric:tabular-nums}
+header a.nisaba-marker .sep{width:1px;height:1.1rem;background:color-mix(in srgb,var(--dim) 55%,transparent);flex:none}
+header a.nisaba-marker .thoth{font-size:.93rem;font-weight:600;color:var(--dim)}
+header a.nisaba-marker .thoth.ok{color:var(--ok)}header a.nisaba-marker .thoth.warn{color:var(--warn)}header a.nisaba-marker .thoth.bad{color:var(--bad)}
+header #link{max-width:9.5rem}header #sup{max-width:10rem}
+header #slots{max-width:24rem}header #gpu{max-width:13rem}
+header #cnt{max-width:15rem}header #clock{max-width:12rem;font-variant-numeric:tabular-nums}
+main{grid-template-columns:minmax(0,1fr) 77rem;gap:.72rem}
+.col{gap:.72rem}
+.left{grid-template-rows:4.5fr 3.45fr 3fr}
+.right{grid-template-rows:42rem 13.3rem minmax(0,1fr)}
+section{
+ padding:.64rem .78rem;border-radius:.65rem;
+ background:var(--panel);border-color:var(--line);
+}
+h2{
+ color:var(--text);font-size:1.16rem;font-weight:700;
+ letter-spacing:.035em;line-height:1.3;margin-bottom:.4rem;
+}
+h2 small{color:var(--dim);font-size:.91rem;font-weight:400;letter-spacing:0}
+.body::-webkit-scrollbar{width:.55rem;height:.55rem}
+.body::-webkit-scrollbar-thumb{background:#75869b66}
+table{font-variant-numeric:tabular-nums}
+th{
+ color:var(--dim);font-size:.95rem;font-weight:600;padding:.23rem .35rem .35rem;
+ border-bottom:1px solid var(--line);background:var(--panel);
+}
+td{padding:.22rem .35rem;border-top:1px solid color-mix(in srgb,var(--line) 72%,transparent)}
+#matrix td{padding:.2rem .3rem}
+th.line{min-width:13.3rem;max-width:17rem}
+th.line b{font-size:1.02rem}th.line span{font-size:.86rem;-webkit-line-clamp:1}
+.chip{font-size:1.02rem;min-width:1.65rem;padding:0 .33rem;border-radius:.3rem}
+.legend{gap:.7rem;font-size:.88rem;margin-top:.3rem;line-height:1.3}
+.legend .chip{font-size:.88rem;min-width:1.25rem;margin-right:.18rem}
+.legend>span:last-child{flex:1;min-width:8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+#load{margin-top:.17rem;padding-top:.26rem}
+#load .cap{font-size:.8rem;white-space:nowrap;gap:.3rem;overflow:hidden}
+#load svg{height:3.4rem}
+#runq td{max-width:17rem}
+#origin td{padding:.2rem .31rem;max-width:18rem}
+#onote{max-width:59rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sleepchrome{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.72rem;min-height:0}
+#sleepchrome>section{min-width:0}
+#chromesec .body{overflow:hidden}
+#chromectl{height:100%;display:flex;flex-direction:column;justify-content:center;gap:.45rem}
+#chromectl .memrow{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.8rem;align-items:center}
+#chromectl .memswitch{display:inline-flex;align-items:center;cursor:pointer;position:relative}
+#chromectl .memswitch input{position:absolute;opacity:0;pointer-events:none}
+#chromectl .memtrack{width:4.8rem;height:2.5rem;padding:.24rem;border-radius:2rem;background:var(--line);border:1px solid color-mix(in srgb,var(--dim) 45%,var(--line));transition:.15s}
+#chromectl .memtrack:after{content:"";display:block;width:1.9rem;height:1.9rem;border-radius:50%;background:var(--dim);transition:.15s}
+#chromectl .memswitch input:checked+.memtrack{background:color-mix(in srgb,var(--ok) 34%,var(--panel));border-color:var(--ok)}
+#chromectl .memswitch input:checked+.memtrack:after{transform:translateX(2.3rem);background:var(--ok)}
+#chromectl .memswitch input:focus-visible+.memtrack{outline:3px solid var(--run);outline-offset:2px}
+#chromectl .memswitch input:disabled+.memtrack{opacity:.48;cursor:wait}
+#chromectl .memstate{min-width:0;line-height:1.15}
+#chromectl .memstate b{display:block;font-size:1.3rem}
+#chromectl .memstate span,#chromectl .memdetail{display:block;color:var(--dim);font-size:.87rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#chromectl .memerror{color:var(--bad);font-size:.87rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Limits are a single consistent table. Tiny indicators show active stop/priority;
+   the established full-size controls remain in the provider's click-open control sheet. */
+#limits .lim,#limits .nodata{
+ display:grid;grid-template-columns:minmax(0,27rem) minmax(0,1fr);
+ align-items:center;gap:.65rem;min-height:1.85rem;padding:.06rem .2rem;
+ border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent);
+}
+#limits .lim:first-child,#limits .nodata:first-child{border-top:0}
+#limits .who{min-width:0;display:flex;flex-wrap:nowrap;align-items:center;gap:.12rem}
+#limits .who .nm{
+ font-size:1.06rem;font-weight:650;white-space:nowrap;
+ overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 auto;
+}
+#limits .who .blk,#limits .who .pin{
+ width:1.37rem;height:1.37rem;padding:0;margin:0;
+ flex:0 0 1.37rem;justify-content:center;align-items:center;
+ opacity:.43;border-radius:.35rem;background:transparent;line-height:0;
+}
+#limits .who .blk.on,#limits .who .pin.on{opacity:1;background:color-mix(in srgb,var(--warn) 11%,transparent)}
+#limits .who .blk.on{background:color-mix(in srgb,var(--bad) 10%,transparent)}
+#limits .who .blk .ic,#limits .who .pin .ic{
+ width:1.07rem;height:1.07rem;display:block;filter:none;opacity:.7;
+}
+#limits .who .blk.on .ic,#limits .who .pin.on .ic{opacity:1;filter:none}
+#limits .who .blk .t,#limits .who .pin .t,#limits .who .gsp{display:none}
+#limits .who .gate{font-size:.82rem;line-height:1;padding:.06rem .4rem;white-space:nowrap;max-width:9rem;overflow:hidden;text-overflow:ellipsis}
+#limits .who[data-prov]:hover .nm{text-decoration:underline dotted;text-underline-offset:3px;color:var(--run)}
+#limits .wins{grid-template-columns:repeat(2,minmax(0,1fr));gap:.72rem}
+#limits .w{
+ display:grid;grid-template-columns:3.3rem minmax(2.6rem,1fr) 3.35rem 7.1rem;
+ column-gap:.37rem;align-items:center;grid-template-areas:"l b p m";min-width:0;
+}
+#limits .w .wn{font-size:.88rem;color:var(--dim);white-space:nowrap}
+#limits .w .bar{height:.6rem;background:color-mix(in srgb,var(--dim) 19%,var(--bg))}
+#limits .w .pc{text-align:right;font-size:1.12rem;line-height:1.12;font-weight:700}
+#limits .w .meta{font-size:.85rem;color:var(--dim);font-variant-numeric:tabular-nums}
+#limits .w .meta b{font-size:.86rem}
+#limits .nodata{color:var(--text)}
+#limits .nt{font-size:1rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#limits .nt .balance-value{font-weight:700;color:var(--text);margin-right:.43rem}
+#limits .nt .balance-meta{font-size:.9rem;color:var(--dim)}
+#limits .lim-sep{display:none}
+/* "дожиг": inset frame, no layout shift (the block has no spare height) */
+#limits .lim.burn{box-shadow:inset 0 0 0 1.5px var(--run);border-radius:.35rem;background:color-mix(in srgb,var(--run) 9%,transparent)}
+#limits .bar i{box-shadow:0 0 0 1px #ffffff0c inset}
+#shares{margin-top:.25rem;padding-top:.25rem!important;font-size:.91rem!important}
+#shares details summary{cursor:pointer;color:var(--dim);font-size:.9rem;list-style:none}
+#shares details summary:before{content:"▸";display:inline-block;margin-right:.45rem}
+#shares details[open] summary:before{content:"▾"}
+#shares{max-height:1.55rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer;user-select:none}
+#shares.expanded{max-height:7rem;overflow:auto;white-space:normal}
+#shares details .share-details{padding:.35rem .1rem;max-height:5rem;overflow:auto;line-height:1.5}
+#repsec{max-height:none}
+#repairs .rp{grid-template-columns:9rem minmax(0,1fr) auto;font-size:.99rem;gap:.4rem;padding:.14rem 0}
+#repairs .st{font-size:.86rem;padding:0 .33rem}
+#repairs .sub{font-size:.82rem}
+#repairs button{font-size:.91rem;padding:.17rem .5rem;margin-left:.17rem}
+#repairs button.go{background:color-mix(in srgb,var(--ok) 8%,transparent)}
+#repairs button.no{background:color-mix(in srgb,var(--bad) 7%,transparent)}
+#tokens .tkwrap{grid-template-columns:minmax(0,30rem) minmax(0,1fr);gap:1rem}
+#tokens .t5h{font-size:1.02rem;font-weight:700;color:var(--dim);margin:.12rem 0 .25rem;letter-spacing:.02em;text-transform:none}
+#tokens .t5h:not(:first-child){margin-top:.68rem}
+#tokens .t5{
+ padding:.16rem .45rem;font-size:.98rem;margin-bottom:.11rem;border-radius:.28rem;
+ background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 22%,transparent) var(--p),transparent var(--p));
+}
+#tokens .t5 b,#tokens .tokrow .v{font-variant-numeric:tabular-nums}
+#tokens .t5n{font-size:.81rem;line-height:1.3;margin-top:.35rem}
+#tokens .tokrow{
+ grid-template-columns:11.3rem minmax(0,1fr) 5.7rem 6.7rem;
+ gap:.5rem;padding:.15rem .05rem;min-height:1.62rem;
+}
+#tokens .tokrow.h{font-size:.88rem;min-height:1.5rem}
+#tokens .tokrow .nm{font-size:.96rem}
+#tokens .tokrow .v{font-size:1.02rem}
+#tokens .spark{height:1.33rem;gap:1px}
+#tokens .spark i{opacity:.78}
+#tokens .spark i:hover{opacity:1;background:var(--run)}
+#card .box{border-radius:.75rem;box-shadow:0 20px 70px #0008}
+#card .box.ctl{background:var(--panel)}
+#card .cb{border-radius:.65rem}
+#card .cb:focus-visible,#repairs button:focus-visible{outline:3px solid var(--run);outline-offset:2px}
+/* One summary lamp: every existing alert source opens through this familiar entry point. */
+body{grid-template-rows:max(3.8rem,46px) 1fr}
+#alarm{flex:none;width:auto;height:max(32px,2.6rem);padding:0;border:0;background:none;cursor:pointer;position:relative;display:flex;align-items:center;line-height:1;color:#159a3c}
+#alarm svg{flex:none;width:max(32px,2.6rem);height:max(32px,2.6rem);display:block;color:inherit}
+#alarm.warn{color:#d99317}#alarm.bad{color:#d40000}
+#alarm.bad svg{filter:drop-shadow(0 0 .5rem #ff2020)}
+#alarm .n{position:absolute;z-index:2;right:-.3rem;top:-.3rem;min-width:max(16px,1.3rem);height:max(16px,1.3rem);border-radius:1rem;background:#d40000;color:#fff;font:700 max(11px,.85rem)/max(16px,1.3rem) "Segoe UI",sans-serif;text-align:center;padding:0 .2rem}
+#alarm.warn .n{background:#b56f00}
+/* tablet (Xiaomi, 2.5 dppx): the lamp is 2.7rem (owner 2026-12-12: 40 px was too big next to the pills; shape+colour carry the meaning, letters are decoration), so the header keeps its height and no section loses a row */
+@media (min-resolution:2dppx){body{grid-template-rows:3.8rem 1fr}#alarm{height:2.7rem}#alarm svg{width:2.7rem;height:2.7rem}#alarm .n{min-width:1.3rem;height:1.3rem;font-size:.85rem;line-height:1.3rem}#alarmpop{top:5rem}}
+#alarmpop{position:fixed;z-index:60;left:1rem;top:calc(max(3.8rem,46px) + 1.2rem);width:min(70rem,92vw);max-height:70vh;overflow:auto;background:var(--panel);border:2px solid var(--line);border-radius:.7rem;padding:.9rem 1.2rem;font-size:max(13px,1.15rem);box-shadow:0 20px 60px #0009}
+#alarmpop[hidden]{display:none}
+#bugsec{cursor:pointer;user-select:none}#bugsec .chip{font-size:1rem;min-width:1.4rem;padding:0 .35rem;margin:0 0 0 .25rem}#bugsec .dr{color:var(--dim);font-size:.95rem;margin-left:.5rem}#bugsec .dr.bad{color:var(--bad)}
+#bugpop{position:fixed;z-index:60;right:1rem;top:calc(max(3.8rem,46px) + 1.2rem);width:min(76rem,92vw);max-height:75vh;overflow:auto;background:var(--panel);border:2px solid var(--line);border-radius:.7rem;padding:.8rem 1.1rem;font-size:max(13px,1.05rem);box-shadow:0 20px 60px #0009}
+#bugpop[hidden]{display:none}#bugpop h3{font-size:1.25em;margin-bottom:.4rem}#bugpop details{border-top:1px solid var(--line);padding:.25rem 0}
+#bugpop summary{cursor:pointer;list-style:none;display:grid;grid-template-columns:5.5rem 7.5rem 5.5rem minmax(0,1fr) 9rem 4rem;gap:.5rem;align-items:center}
+#bugpop pre{white-space:pre-wrap;word-break:break-word;max-height:30rem;overflow:auto;font:.9rem/1.35 Consolas,monospace;color:var(--dim);margin:.3rem 0}
+#bugpop .st-open{color:var(--warn)}#bugpop .st-taken{color:var(--run)}#bugpop .st-resolved{color:var(--ok)}#bugpop .st-wont_fix{color:var(--dim)}#bugpop .sv-high{color:var(--bad)}
+#alarmpop.bad{border-color:#d40000}#alarmpop.warn{border-color:#d99317}#alarmpop.ok{border-color:#159a3c}
+#alarmpop h3{font-size:1.4em;margin-bottom:.4rem}#alarmpop li{margin:.25rem 0 .25rem 1.2rem}#alarmpop .m{color:var(--dim);font-size:.9em;margin-top:.6rem;line-height:1.5}
+#alarmpop .ag{margin-top:.75rem;padding-top:.55rem;border-top:1px solid var(--line)}
+#alarmpop .ag:first-of-type{margin-top:.25rem;border-top:0}
+#alarmpop .ag h4{margin:0 0 .28rem;font-size:1.05em;color:var(--text)}
+#alarmpop .ai{display:grid;grid-template-columns:1.1rem minmax(0,1fr);gap:.45rem;align-items:start;margin:.22rem 0}
+#alarmpop .ai i{width:.7rem;height:.7rem;border-radius:50%;margin-top:.35rem;background:var(--dim)}
+#alarmpop .ai.bad i{background:var(--bad)}#alarmpop .ai.warn i{background:var(--warn)}#alarmpop .ai.info i{background:var(--run)}
+#alarmpop .ai small{display:block;color:var(--dim);margin-top:.08rem}
+#alarmpop .drives{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem .8rem;margin-top:.35rem}
+#alarmpop .drive{border:1px solid var(--line);border-radius:.45rem;padding:.45rem .6rem;line-height:1.4}
+#alarmpop .drive b{font-size:1.08em}.alarm-okline{color:var(--ok)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Хаб агентов</h1>
+  <button id="alarm" class="ok" type="button" title="Сводка тревог: нет данных" aria-controls="alarmpop" aria-expanded="false"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="#fff" stroke="currentColor" stroke-width="9"/><text x="50" y="62" text-anchor="middle" font-family="'Times New Roman', Georgia, serif" font-weight="700" font-size="34" fill="#000" textLength="58" lengthAdjust="spacingAndGlyphs">ЗБС</text></svg></button>
+  <span class="pill link" id="link" hidden></span>
+  <a class="pill link warn nisaba-marker" id="nisaba-primary" href="/nisaba?account=primary" title="Аккаунт A — архив и восстановление авторизации"><i></i>Аккаунт A · ?</a>
+  <a class="pill link warn nisaba-marker" id="nisaba-secondary" href="/nisaba?account=secondary" title="Аккаунт B — архив и восстановление авторизации"><i></i>Аккаунт B · ?</a>
+  <span class="pill" id="sup"></span><span class="pill" id="slots"></span><span class="pill" id="gpu" hidden title="свободная видеопамять решает, влезет ли локальная модель"></span><span class="pill" id="cnt"></span>
+  <span class="pill" id="treas" hidden title="Гарпагон: хаб-казначей — стоящие замечания и активные паузы фоновых классов"></span>
+  <span class="pill" id="ewbp" hidden title="Панели EWB / Пантеон: сторож AIYE-EWB-Panels-Watchdog"></span>
+  <span class="pill" id="cmem" hidden title="Память чатов: индекс поиска по чатам Нисабы и Тота"></span>
+  <span class="pill" id="bugsec" title="Багрепорты клиентов хаба: приём автоматический, разбор только по команде владельца (aiye-exec doctor review &lt;id&gt;). Нажмите: список последних"><b>Багрепорты</b> <span id="bugnote"></span></span>
+  <span class="sp"></span>
+  <span class="pill" id="clock"></span>
+</header>
+<main>
+  <div class="col left">
+    <section><h2><span>Агенты и рабочие линии</span><small id="mxnote"></small></h2><div class="body" id="matrix"></div><div id="load"></div>
+      <div class="legend">
+        <span><span class="chip c-run">2</span>идёт</span><span><span class="chip c-queue">1</span>ждёт в очереди</span>
+        <span><span class="chip c-ok">5</span>успешно завершено</span><span><span class="chip c-bad">1</span>сбой</span>
+        <span>Линия = тикет. <i>Курсив «без тикета»</i> — задачи, у которых отправитель не указал тикет (сгруппированы по отправителю).</span>
+      </div></section>
+    <section><h2><span>Задачи · очередь · итоги</span><small id="qnote"></small></h2><div class="body" id="runq"></div></section>
+    <div id="sleepchrome">
+      <section id="sleepsec"><h2><span>Сомнамбулия</span><small id="sleepnote"></small></h2><div class="body" id="sleepwalk"></div></section>
+      <section id="chromesec"><h2><span>Chrome · RAM</span><small id="chromenote"></small></h2><div class="body" id="chromectl"></div></section>
+    </div>
+    <section><h2><span>Web-oracle orders</span><small id="wonote"></small></h2><div class="body" id="weborders"></div></section>
+    <section><h2><span>Источники и результаты</span><small id="onote"></small></h2><div class="body" id="origin"></div></section>
+  </div>
+  <div class="col right">
+    <section><h2><span>Лимиты моделей</span><small title="Прямые замеры у провайдеров">Планы · API · локальные</small></h2><div class="body" id="limits"></div><div id="shares" style="border-top:1px solid var(--line);padding-top:.3rem;font-size:1rem;color:var(--dim)"></div></section>
+    <section id="repsec"><h2><span>Ремонты хаба</span><small id="repnote"></small></h2><div class="body" id="repairs"></div></section>
+    <section><h2><span>Планы и заказы</span><small id="plannote"></small></h2><div class="body" id="plans"></div></section>
+    <div id="card" hidden></div><div id="alarmpop" hidden></div><div id="bugpop" hidden></div>
+    <section><h2><span>Расход токенов</span><small title="Учтены ввод, вывод и запись кэша; чтение кэша считается отдельно">24 ч / 7 дней · кэш отдельно</small></h2><div class="body" id="tokens"></div></section>
+  </div>
+</main>
+<script>
+/*__DATA__*/
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmtN=n=>n>=1e6?(n/1e6).toFixed(n>=1e7?0:2)+" млн":n>=1e3?(n/1e3).toFixed(n>=1e5?0:1)+" тыс":String(n);
+const dur=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?`${h}ч ${m}м`:m?`${m}м ${s%60}с`:`${s}с`};
+const clk=iso=>iso?new Date(iso).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"}):"—";
+const until=iso=>{if(!iso)return"—";const s=(new Date(iso)-Date.now())/1000;if(s<=0)return"сброшено";const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?`${d}д ${h}ч`:h?`${h}ч ${m}м`:`${m}м`};
+const short=id=>id.replace("jx-","").slice(0,6);
+const chip=(n,c,t)=>n?`<span class="chip c-${c}" title="${t}">${n}</span>`:"";
+const who=j=>esc(j.client)+(j.client==="AIYE_EVOLUTION"?` <span class="badge" title="работа самого хаба: самолечение">хаб</span>`:j.fix_for?` <span class="badge" title="хаб сам поставил правку после упавших тестов заказа">правка после тестов</span>`:"");
+const turnBadge=j=>j.turns_used==null?"":` <span class="badge">turns ${j.turns_used}/${j.max_turns}</span>`+(j.loop_suspect?` <span class="badge loop">loop?</span>`:"");
+const lineName=l=>l.ticket?l.key:`без тикета · ${l.client}`;
+// green = corridor, blue = underburn (a tail will be left), red = overburn / exhausted; "warn" survives only for stale and non-limit hints
+const col=st=>st==="green"?"ok":st==="under"?"run":st==="yellow"?"warn":st==="unknown"?"dim":"bad";
+
+// GPU: free VRAM is what decides whether a local model fits; amber below a third free, red below a tenth
+function gpuText(g){
+  if(!g)return"";
+  const r=g.total_gb?g.free_gb/g.total_gb:1,c=r<.1?"bad":r<.33?"warn":"ok";
+  return`GPU <b style="color:var(--${c})">${g.free_gb}/${g.total_gb} ГБ</b>`
+}
+const BRICK='<svg class="ic" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="#d32f2f" stroke="#fff" stroke-width="1.4"/><rect x="4" y="8.2" width="12" height="3.6" fill="#fff"/></svg>';
+const ROAD='<svg class="ic" viewBox="0 0 20 20"><polygon points="10,.6 19.4,10 10,19.4 .6,10" fill="#fff" stroke="#333" stroke-width=".6"/><polygon points="10,3.2 16.8,10 10,16.8 3.2,10" fill="#f9c300"/></svg>';
+let LAST=null;
+const AGN=x=>({anthropic_api:"anthropic",qwen_mai:"mai",opencode_kimi:"kimi",gemini_2:"gemini"})[x]||x;   // the limits rows use provider keys, the hub executors use agent names
+function render(d){
+  LAST=d;
+  const N=d.names||{};const nm=p=>N[p]||p;
+  const sh=d.shares||{}, sr=sh.rows||{};
+  $("shares").innerHTML=`<b>Доли маршрутизатора · 24 ч${sh.enabled?"":" · выкл"}</b> · ${sh.total||0} задач<br>`+
+    Object.entries(sr).map(([k,v])=>`${esc(nm(k))}: ${(100*v.share).toFixed(0)}% / ${(100*v.target).toFixed(0)}%${v.sampled?` (из них выборка ${(100*(v.sampled_share||0)).toFixed(0)}%, ${v.sampled})`:""}`).join(" · ");
+  const sup=d.supervisor||{};
+  $("sup").innerHTML=`Хаб <b style="color:var(--${sup.status==="RUNNING"?"ok":"bad"})">${sup.status==="RUNNING"?"работает":esc(sup.status||"нет")}</b>`;
+  const mem=sup.memory||{};const caps=(d.agent_slots||[]).map(esc).join(" · ");$("slots").innerHTML=`слоты <b>${sup.active??0}/${sup.slots_total??"?"}</b>${sup.slots_configured&&sup.slots_total<sup.slots_configured?` <span style="color:var(--warn)">(сжаты: мало памяти)</span>`:""}${mem.free_gb!=null?` · RAM <b>${mem.free_gb} ГБ</b>`:""}`;
+  $("slots").title="Слоты: "+(sup.active??0)+"/"+(sup.slots_total??"?")+" · "+caps+(mem.free_gb!=null?" · RAM свободно "+mem.free_gb+" ГБ":"");
+  const gp=$("gpu");gp.hidden=!sup.gpu;gp.innerHTML=gpuText(sup.gpu);
+  gp.title=sup.gpu?"GPU VRAM: "+sup.gpu.free_gb+" из "+sup.gpu.total_gb+" ГБ · загрузка "+sup.gpu.util_pct+"% · "+sup.gpu.temp_c+"°":"";
+  const c=d.counts||{};
+  $("cnt").title="За "+d.horizon_hours+" часов: "+(c.SUCCEEDED||0)+" успешно, "+((c.FAILED||0)+(c.TIMED_OUT||0))+" ошибок, "+(c.CANCELLED||0)+" отмен";
+  $("cnt").innerHTML=`<b style="color:var(--ok)">${c.SUCCEEDED||0}</b> ✓ · <b style="color:var(--bad)">${(c.FAILED||0)+(c.TIMED_OUT||0)}</b> ! · <b>${c.CANCELLED||0}</b> ×`;
+  $("clock").textContent=(window.__DATA__?"снимок ":"")+new Date(d.now).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
+  $("clock").title="Обновлено "+new Date(d.now).toLocaleString("ru-RU");
+
+  // Harpagon (hub treasurer): one compact pill, hidden when there is nothing to report
+  const tr=d.treasurer||{},trHuman=tr.human_lines||[],trPaused=Object.entries(tr.paused||{}).filter(([,v])=>v.until&&!v.escalated&&new Date(v.until)>Date.now());
+  const ewEl=$("ewbp"),ew=(d.ewb_panels&&d.ewb_panels.panels)||[];
+  const ewName={8772:"Пантеон",8770:"EWB",8773:"Карта"},ewDead=ew.filter(p=>!p.alive);
+  if(!ewDead.length){ewEl.hidden=true}else{   // all alive: the hub panel itself being up is the only sign needed; a pill appears only on a breakage
+    ewEl.hidden=false;
+    ewEl.innerHTML="Не отвечает: <b style=\"color:var(--bad)\">"+ewDead.map(p=>esc(ewName[p.port]||String(p.port))+" ("+p.port+")").join(", ")+"</b>";
+    ewEl.title=ew.map(p=>`${p.port} ${p.task}: ${p.alive?"отвечает":"не отвечает"}${p.note?" ("+p.note+")":""}, проверка ${p.checked||"?"}${p.last_restart?", перезапуск "+p.last_restart:""}`).join("\n");
+  }
+  paintChatMemory(d.chat_memory);
+  paintAlarm(d);
+  const trEl=$("treas");
+  if(!trHuman.length){trEl.hidden=true}else{
+    trEl.hidden=false;
+    trEl.innerHTML=`Гарпагон · <b style="color:var(--${trPaused.length?"warn":"bad"})">${trPaused.length?trPaused.map(([k,v])=>`${esc(k)} пауза до ${clk(v.until)}`).join(", "):trHuman.length+" HUMAN"}</b>`;
+    trEl.title=trHuman.join("\n");
+  }
+
+  // matrix (scrolls when there are many lines; header row and agent column stay in place)
+  const keep=$("matrix");const sx=keep.scrollLeft,sy=keep.scrollTop;
+  const L=d.lines||[];
+  if(!L.length){keep.innerHTML='<div class="empty">нет задач за период</div>'}else{
+    let h='<table><tr><th class="agent">агент</th>'+L.map(l=>`<th class="line${l.ticket?"":" nt"}" title="${esc(lineName(l))}${l.purpose?" — "+esc(l.purpose):""}"><b>${esc(lineName(l))}</b>${l.purpose?`<span>${esc(l.purpose)}</span>`:""}${l.eta?`<span title="${esc(l.eta.basis)}${l.eta.unknown?" · без истории: "+l.eta.unknown:""}">≈ ${l.eta.eta_s>=3600?(l.eta.eta_s/3600).toFixed(1)+" ч":Math.max(1,Math.round(l.eta.eta_s/60))+" мин"}${l.eta.unknown?"+":""}</span>`:""}</th>`).join("")+"</tr>";
+    for(const a of d.agents){
+      h+=`<tr><td class="agent">${esc(nm(a))}</td>`;
+      for(const l of L){const m=d.matrix[a][l.key];const any=m.run||m.queue||m.ok||m.bad;
+        h+=`<td>${any?chip(m.run,"run","идёт")+chip(m.queue,"queue","в очереди")+chip(m.ok,"ok","успешно")+chip(m.bad,"bad","сбой"):'<span class="dim">·</span>'}</td>`}
+      h+="</tr>"}
+    keep.innerHTML=h+"</table>";keep.scrollLeft=sx;keep.scrollTop=sy;
+  }
+  $("mxnote").textContent=L.length?`${L.length} линий · за ${d.horizon_hours} ч`:"";
+
+  // running + queue + recent
+  const rq=$("runq");const ry=rq.scrollTop;let r="";
+  if(d.running.length){
+    r+="<table><tr><th>задача</th><th>агент · модель</th><th>роль</th><th>заказчик</th><th>линия</th><th>идёт</th><th>прогресс</th><th>готово примерно</th></tr>";
+    for(const j of d.running){
+      const total=j.eta?(new Date(j.eta)-new Date(j.started))/1000:(new Date(j.deadline)-new Date(j.started))/1000;
+      const pct=Math.min(100,j.elapsed_s/Math.max(1,total)*100);const over=j.eta&&j.elapsed_s>total;
+      r+=`<tr class="jk" data-job="${esc(j.id)}"><td class="mono">${short(j.id)}</td><td>${esc(nm(j.agent))} · ${esc(j.model)}</td><td>${esc(j.role)}</td><td>${who(j)}${turnBadge(j)}</td><td>${esc(j.ticket||"—")}</td><td>${dur(j.elapsed_s)}${j.stalled?` <span class="gate bad" title="нет вывода и записей ${dur(j.silent_s)}: возможно завис (why ${esc(j.id)})">тишина</span>`:""}</td>
+      <td class="prog"><div class="bar"><i class="${over?"g-yellow":"g-green"}" style="width:${pct}%"></i></div></td>
+      <td title="${esc(j.eta_basis)}">${j.eta?clk(j.eta):"до "+clk(j.deadline)} <span class="dim">${j.eta?"":"лимит"}</span></td></tr>`}
+    r+="</table>";
+  }else r+='<div class="empty">ничего не выполняется</div>';
+  if(d.queued.length){
+    r+=`<div style="margin-top:.6rem" class="dim">В очереди (${d.queued_total}) — откуда и чего ждут</div><table><tr><th>задача</th><th>откуда</th><th>линия</th><th>агент · модель</th><th>роль</th><th class="n">ждёт</th><th>причина</th></tr>`;
+    for(const j of d.queued){
+      r+=`<tr class="jk" data-job="${esc(j.id)}"><td class="mono">${short(j.id)}</td><td>${esc(j.client)}${j.parent?` <span class="badge">от ${short(j.parent)}</span>`:""}</td><td>${esc(j.ticket||"—")}</td><td>${esc(nm(j.agent))} · ${esc(j.model)}</td><td>${esc(j.role)}</td><td class="n">${dur(j.wait_s)}</td><td class="dim">${j.after?"ждёт "+short(j.after):"слот"}</td></tr>`}
+    r+="</table>";
+  }
+  if(d.recent&&d.recent.length){
+    r+=`<div style="margin-top:.6rem" class="dim">Недавно завершились</div><table><tr><th>задача</th><th>агент · модель</th><th>роль</th><th>заказчик</th><th>линия</th><th>итог</th><th class="n">длилась</th><th>когда</th></tr>`;
+    for(const j of d.recent){const cc=j.state==="SUCCEEDED"?(j.quality&&j.quality!=="OK"?"warn":"ok"):j.state==="CANCELLED"?"dim":"bad";
+      r+=`<tr class="jk" data-job="${esc(j.id)}"><td class="mono">${short(j.id)}</td><td>${esc(nm(j.agent))} · ${esc(j.model)}</td><td>${esc(j.role)}</td><td>${who(j)}</td><td>${esc(j.ticket||"—")}</td><td style="color:var(--${cc})">${esc(j.state==="SUCCEEDED"?(j.quality&&j.quality!=="OK"?j.quality:"готово"):j.state)}${turnBadge(j)}${j.evidence&&j.evidence!=="ANSWER_ONLY"?` <span class="badge" style="color:var(--${(j.evidence==="COMMITTED"||j.evidence==="COMMITTED_BY_HUB")?"ok":j.evidence==="NO_CHANGES"?"bad":"warn"})">${{COMMITTED:"закоммичено",COMMITTED_BY_HUB:"снимок хаба",UNCOMMITTED_CHANGES:"правки не закоммичены",NO_CHANGES:"изменений нет"}[j.evidence]}</span>`:""}</td><td class="n">${j.seconds!=null?dur(j.seconds):"—"}</td><td class="dim">${clk(j.ended)}</td></tr>`}
+    r+="</table>";
+  }
+  rq.innerHTML=r;rq.scrollTop=ry;$("qnote").textContent=`${d.running.length} идут · ${d.queued_total} ждут`+(d.running.some(j=>j.stalled)?` · молчат: ${d.running.filter(j=>j.stalled).length}`:"")+(d.loops&&d.loops.total?` · циклы: ${Object.entries(d.loops.counts).map(([k,v])=>k+" "+v).join(", ")}`:"");
+
+  renderSleep(d.sleepwalk);
+  renderChromeLimit(d.chrome_memory_limit);
+  const wo=d.web_orders||[];
+  $("weborders").innerHTML=wo.length?`<table><tr><th>ордер</th><th>линия</th><th>название</th><th>роль</th><th>формат</th><th>статус</th></tr>${wo.map(o=>`<tr><td class="mono">${esc(o.order_id)}</td><td>${esc(o.ticket)}</td><td>${esc(o.title)}</td><td>${esc(o.role)}</td><td>${esc(o.result_format)}</td><td>${esc(o.status)}</td></tr>`).join("")}</table>`:'<div class="empty">нет web-oracle ордеров</div>';
+  const wc=d.web_order_counts||{};$("wonote").textContent=`отдельно от token jobs · READY ${wc.READY||0} · DELIVERED ${wc.DELIVERED||0} · SUBMITTED ${wc.SUBMITTED||0} · DEFERRED ${d.web_order_deferred||0} · EXPIRED ${d.web_order_expired||0}`;
+
+  // limits: one row per provider, its windows side by side; providers without a figure say why (one line, full text on hover)
+  // Cursor has two monthly pools: one row, two bars (API / Auto), like 5 h / week of the others
+  const LIMS=(()=>{let a=d.limits;const c=a.find(x=>x.provider==="cursor"),u=a.find(x=>x.provider==="cursor_auto"),$=a.find(x=>x.provider==="cursor_spend");
+    // the dollar cap rides in the free right-hand cell of the Cursor row (a row of its own made the block scroll on the tablet)
+    if($&&c&&$.windows.length){a=a.filter(x=>x!==$).map(x=>x===c?{...c,windows:[...c.windows,{...$.windows[0],window_label:"$"}],spend:$.spend}:x)}
+    const c2=a.find(x=>x.provider==="cursor");
+    if(!c2||!u||!c2.windows.length||!u.windows.length)return a;
+    // Pools drawing from one included budget (Premium 2026-11: one total figure) are ONE bar, not two independent values.
+    const money=c2.windows.filter(w=>w.money),pools=c2.windows.filter(w=>!w.money);
+    const cw=pools.find(w=>w.window_minutes===10080)||pools[0],uw=u.windows.find(w=>w.window_minutes===cw.window_minutes)||u.windows[0];
+    const same=cw.window_minutes===uw.window_minutes&&cw.resets_at===uw.resets_at&&Math.abs(cw.used_fraction-uw.used_fraction)<1e-6;
+    const m=same?{...c2,name:"Cursor · API+Auto",windows:[{...cw},...money],auto:u}   // label stays "неделя": a longer one overflowed its 3.3rem cell onto the bar
+      :{...c2,name:"Cursor",windows:[{...cw,window_label:"API · "+cw.window_label},{...uw,window_label:"Auto · "+uw.window_label},...money],auto:u};
+    return a.filter(x=>x!==u).map(x=>x===c2?m:x)})();
+  let lh="",sepDone=false;
+  for(const p of LIMS){
+    if(p.separate&&!sepDone){sepDone=true}
+    const mkCtl=(pv,tag,sk=pv,alt=[],stt="")=>(!window.__DATA__&&((d.pinnable||[]).includes(pv)||pv==="mai"))?(()=>{const pins=(d.pin&&d.pin.agents)||[],on=pins.includes(pv),full=pins.length>=2&&!on,m=(d.pin&&d.pin.mode)||"all";
+      const bl=[sk,...alt].some(x=>((d.blocked&&d.blocked.agents)||[]).includes(x))||((d.gated_closed||[]).includes(pv));
+      return `<label class="blk${bl?" on":""}" title="${stt||"Остановить: этому исполнителю не отдают новую работу (стоящая в очереди уходит другому), пока галка стоит"}"><input type="checkbox" data-blk="${sk}"${bl?" checked":""}>${BRICK}${tag?`<span class="t">${tag}</span>`:""}</label>`+((d.named_blockable||[]).includes(pv)&&sk===pv?`<label class="blk${((d.blocked&&d.blocked.agents)||[]).includes(pv+":named")?" on":""}" title="Остановить только именные модели (Claude/GPT через пул API): Auto и Composer остаются открытыми"><input type="checkbox" data-blk="${pv}:named"${((d.blocked&&d.blocked.agents)||[]).includes(pv+":named")?" checked":""}>${BRICK}<span class="t">имен.</span></label>`:"")+`<label class="pin${on?" on":""}${full?" off":""}" title="${full?"уже выбрано два исполнителя":"Жёсткий приоритет: задачи идут через отмеченных (можно двух, берётся тот, у кого больше свободных слотов)"}"><input type="checkbox" data-pin="${pv}"${on?" checked":""}${full?" disabled":""}>${ROAD}${tag?`<span class="t">${tag}</span>`:""}${on?`<span class="sl"><b data-mode="all" class="${m==="all"?"a":""}" title="всё, включая топ-тир">всё</b><b data-mode="not_top" class="${m==="not_top"?"a":""}" title="кроме работы, которой нужен топ-тир (она идёт по обычному алгоритму)">кроме топа</b></span>`:""}</label>`})():"";
+    const pinCtl=p.auto?mkCtl("cursor","API","cursor:named",["cursor"],"Остановить пул именных моделей Cursor (API): Auto и Composer остаются открытыми")+`<span class="gsp"></span>`+mkCtl("cursor_auto","Auto","cursor_auto",["cursor"],"Остановить пул Auto / Composer: именные модели остаются открытыми"):mkCtl(AGN(p.provider),"");
+    const broken=(p.health||[]).some(h=>h.code==="unreachable");
+    // badge text kept short and on one line: a long "unreachable for 12m" made the row taller and gave the limits block a scrollbar
+    // Cursor dollar cap: when it is used up the hub stops routing work to cursor; the owner can release it (and re-arm) right here
+    const sp=p.spend,spendCtl=!sp?"":(sp.capped?`<span class="gate bad" title="${sp.reason==="included_used_up"?"включённый недельный бюджет Cursor исчерпан, дальше пошли бы деньги":sp.reason==="money_spent"?"у Cursor пошёл расход в долларах":"лимит расходов Cursor исчерпан"}: хаб не отдаёт ему работу, чтобы не тратить живые деньги">заблокирован</span><button class="gate spendbtn" data-spend="release" title="снова отдавать работу Cursor до конца этого периода оплаты">Разблокировать</button>`
+      :(sp.exhausted&&sp.released)?`<span class="gate closed" title="лимит исчерпан, но блок снят вручную до конца периода">снят вручную</span><button class="gate spendbtn" data-spend="rearm" title="снова заблокировать Cursor">Заблокировать</button>`
+      :sp.stale?`<span class="gate closed" title="цифра расходов давно не обновлялась">устарело</span>`:"");
+    const gate=spendCtl+(p.health||[]).map(h=>{const mn=/(\d+)m\b/.exec(h.text||"");
+      const t=h.code==="unreachable"?"нет связи"+(mn?" "+mn[1]+"м":""):h.text;
+      return `<span class="gate bad" title="${esc((h.text||"")+(h.detail?": "+h.detail:""))}">${esc(t)}</span>`}).join("");
+    if(p.windows.length){
+      const ws=p.windows.map(a=>{
+        const u=a.used_fraction,w=Math.min(100,u*100),f=a.forecast_fraction;
+        const ce=a.stale&&p.collector&&p.collector.ok===false?p.collector:null;
+        const staleLabel=ce?(ce.code==="AUTH_EXPIRED"?"вход истёк":ce.code==="TIMEOUT"?"сборщик не ответил":"ошибка обновления"):"нет свежего замера";
+        const staleTitle=ce?(ce.detail||staleLabel):`последний замер был ${a.observed_age_minutes} мин назад: цифра ниже не показывает текущий расход`;
+        const nofc=a.state==="green"&&f==null&&a.window_minutes>=10080&&!a.money;   // weekly+ window in its first fifth: no forecast yet, so neither "corridor" nor "tail" can be claimed
+        return `<div class="w"><span class="wn" title="${esc(a.source||"")}">${esc(a.window_label)}</span><div class="bar"><i class="g-${(nofc||a.stale)?"nofc":a.state}" style="width:${a.stale?0:w}%"></i>${f!=null?`<b style="left:${Math.min(99.5,f*100)}%" title="прогноз к сбросу ${Math.round(f*100)}%"></b>`:""}</div>
+          <span class="pc" style="color:var(--${(nofc||a.stale)?"dim":col(a.state)})">${a.unlimited?"∞":a.stale?"?":Math.round(u*100)+"%"}</span>
+          <span class="meta" title="замер ${a.observed_age_minutes} мин назад">${a.unlimited?"безлимит":a.money?esc(a.money):a.cycle!==undefined?`${fmtN(a.cum)} · круг ${a.cycle}`:a.stale?`<span style="color:var(--warn)" title="${esc(staleTitle)}">${esc(staleLabel)} · ${a.observed_age_minutes>=120?Math.round(a.observed_age_minutes/60)+" ч":a.observed_age_minutes+" мин"}</span>`:(a.resets_at&&new Date(a.resets_at)<Date.now()&&a.observed_age_minutes>120)?`<span style="color:var(--warn)" title="сброс уже прошёл, свежего замера нет">замер устарел</span>`:`↻ ${until(a.resets_at)}`}${f!=null?(a.window_minutes<1440?` · <span title="прогноз: сколько будет использовано к моменту сброса">≈</span><b style="color:var(--${f>=.85?"bad":f>=.6?"warn":"ok"})">${Math.round(f*100)}%</b>`:a.state==="under"?` · <b style="color:var(--run)" title="недожог: при таком темпе к сбросу останется неиспользованным ≈${Math.round(((a.usable||.93)-f)*100)}% бюджета (прогноз ${Math.round(f*100)}%, ${a.forecast_basis==="recent"?"по темпу последних суток":"по среднему за окно"})">хвост ${Math.round(((a.usable||.93)-f)*100)}%</b>`:` · <span title="прогноз: сколько будет использовано к моменту сброса">≈</span><b style="color:var(--${f>(a.usable||.93)?"bad":"ok"})" title="${f>(a.usable||.93)?"пережог: при таком темпе бюджет кончится раньше сброса":"коридор: успеем и почти всё потратим"} (${a.forecast_basis==="recent"?"по темпу последних суток":"по среднему за окно"})">${Math.round(f*100)}%</b>`):""}</span></div>`}).join("");
+      // burn-down frame = the blue "недожог" state (a tail will be left at the current pace) AND under 2 days to the reset: the tail is about to be lost.
+      // Same criterion as the colour (forecast), so a green corridor row can never be framed; "used < 70%" alone contradicted the colour (Claude at 66% / 25 h)
+      const bw=p.windows.find(a=>a.window_minutes>=10080&&a.state==="under"&&a.resets_at&&!a.money&&(new Date(a.resets_at)-Date.now())>0&&(new Date(a.resets_at)-Date.now())<48*3600e3);
+      const burnTip=bw?` · ДОЖИГ: до сброса ${until(bw.resets_at)}, использовано ${Math.round(bw.used_fraction*100)}%, при таком темпе останется ≈${Math.round(((bw.usable||.93)-(bw.forecast_fraction||0))*100)}%`:"";
+      lh+=`<div class="lim${(((d.blocked&&d.blocked.agents)||[]).includes(AGN(p.provider))||(d.gated_closed||[]).includes(AGN(p.provider)))?" stopped":""}${bw?" burn":""}"><div class="who" data-prov="${p.provider}"${p.auto?' data-auto="1"':""}><span class="nm" title="${esc(p.name+burnTip)}">${esc(p.name)}</span>${gate}${pinCtl}</div><div class="wins">${ws}</div></div>`;
+    }else{
+      const txt=p.balance?`осталось ${fmtN(p.balance.remaining)} токенов · расход с первого замера ${fmtN(p.balance.consumed||0)} · замер ${new Date(p.balance.at).toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}${p.gate==="closed"?" · гейт закрыт: баланс не меняется":""}`:(p.note||"");
+      lh+=`<div class="nodata"><div class="who" data-prov="${p.provider}"${p.auto?' data-auto="1"':""}><span class="nm" title="${esc(p.name)}">${esc(p.name)}</span>${gate}${pinCtl}</div><div class="nt" title="${esc(txt)}">${p.balance?`<span class="balance-value">Осталось ${fmtN(p.balance.remaining)}</span><span class="balance-meta">токенов · расход ${fmtN(p.balance.consumed||0)}</span>`:esc(txt)}</div></div>`;
+    }
+  }
+  $("limits").innerHTML=lh;
+  renderRepairs(d.repairs);
+  paintBugs(d.bugs);
+  renderPlans(d.plans);
+  renderLoad(d.load,d.supervisor&&d.supervisor.slots_total,d.names);
+  $("limits").onclick=async ev=>{
+    const sb=ev.target.closest("button[data-spend]");
+    if(sb){sb.disabled=true;try{await fetch("/api/cursor-spend",{method:"POST",headers:{"Content-Type":"application/json","X-AIYE-Dashboard":"1"},body:JSON.stringify({action:sb.dataset.spend})})}catch(e){}tick();return}
+    const w=ev.target.closest(".who[data-prov]");if(w&&!window.__DATA__&&!ev.target.closest("input,b[data-mode]")){openCtl(w.dataset.prov,!!w.dataset.auto);return}
+    const bk=ev.target.closest("input[data-blk]");
+    if(bk){const names=[...document.querySelectorAll("#limits input[data-blk]:checked")].map(x=>x.dataset.blk);
+      try{await fetch("/api/block",{method:"POST",headers:{"Content-Type":"application/json","X-AIYE-Dashboard":"1"},body:JSON.stringify({agents:names})})}catch(e){}
+      tick();return}
+    const cb=ev.target.closest("input[data-pin]"),sl=ev.target.closest("b[data-mode]");
+    if(!cb&&!sl)return;
+    const now=[...document.querySelectorAll("#limits input[data-pin]:checked")].map(x=>x.dataset.pin).slice(0,2);
+    const body=cb?{agents:now}:{agents:(d.pin&&d.pin.agents)||[],mode:sl.dataset.mode};
+    try{await fetch("/api/pin",{method:"POST",headers:{"Content-Type":"application/json","X-AIYE-Dashboard":"1"},body:JSON.stringify(body)})}catch(e){}
+    tick()
+  };
+
+  // tokens: left = top 5 lines (tickets) by tokens for the day and the week; right = per-provider 24 h strip, 24 h and 7 d totals
+  const LT=d.line_tokens||{day:[],week:[]};
+  const t5=(title,rows)=>{const mx=Math.max(1,...rows.map(r=>r.tokens));
+    return `<div class="t5h">${title}</div>`+(rows.length?rows.map(r=>`<div class="t5" title="${esc(r.line)} · ${r.jobs} задач · ${r.tokens.toLocaleString("ru-RU")} токенов" style="--p:${(r.tokens/mx*100).toFixed(0)}%"><span class="${r.ticket?"":"dim"}">${esc(r.line)}</span><b>${fmtN(r.tokens)}</b></div>`).join(""):'<div class="empty">нет данных</div>')};
+  let th=`<div class="tkwrap"><div class="tk5">${t5("линии · топ-5 за день",LT.day)}${t5("линии · топ-5 за неделю",LT.week)}<div class="t5n">Линия = тикет. Только задачи, чьи токены хаб измерил (Codex, OpenCode, OpenRouter, ТюмГУ, Anthropic API); Claude и Cursor по задачам не считаются.</div></div><div class="tkgrid">`;
+  th+='<div class="tokrow h"><div>провайдер</div><div>по часам за 24 ч</div><div style="text-align:right">24 ч</div><div style="text-align:right">7 дней</div></div>';
+  for(const [p,t] of Object.entries(d.tokens)){
+    const mx=Math.max(1,...t.hourly);
+    th+=`<div class="tokrow"><div class="nm" title="${esc(nm(p))}">${esc(nm(p))}</div><div class="spark">${t.hourly.map(v=>`<i title="${v} ток." style="height:${Math.max(2,v/mx*100)}%"></i>`).join("")}</div>
+      <div class="v" title="${esc(t.note_day)}">${fmtN(t.day)}</div><div class="v" title="${esc(t.note_week)}">${fmtN(t.week)}</div></div>`}
+  $("tokens").innerHTML=th+"</div></div>";
+
+  // origin + outcomes
+  let oh='<div style="display:grid;grid-template-columns:1fr 1.3fr;gap:1.4rem"><div><table><tr><th>отправитель</th><th class="n">задач</th><th class="n">идут</th><th class="n">с тикетом</th></tr>';
+  for(const o of d.origin.slice(0,5))oh+=`<tr><td>${esc(o.client)}</td><td class="n">${o.jobs}</td><td class="n">${o.active||"·"}</td><td class="n">${Math.round(o.ticketed/o.jobs*100)}%</td></tr>`;
+  oh+='</table></div><div><table><tr><th>модель · роль</th><th class="n">n</th><th class="n">ок</th><th class="n" title="доля работ, принятых ревьюером с первого раза (при малом числе — с поправкой на априор)">с 1-го</th><th class="n">мед.</th></tr>';
+  for(const s of d.outcomes.slice(0,6)){const cc=s.n<5?"dim":s.ok_rate>=.8?"ok":s.ok_rate>=.6?"warn":"bad";
+    oh+=`<tr title="${esc(nm(s.agent)+" · "+s.confidence)}"><td>${esc(s.model.replace("minimax/",""))} <span class="dim">· ${esc(s.role)}</span></td><td class="n">${s.n}</td><td class="n" style="color:var(--${cc})">${Math.round(s.ok_rate*100)}%</td><td class="n ${s.fp_n?"":"dim"}" title="${esc(s.fp_basis)}">${s.fp_n?"":"≈"}${Math.round(s.fp*100)}%</td><td class="n dim">${s.median_seconds??"—"}с</td></tr>`}
+  oh+="</table></div></div>";
+  $("origin").innerHTML=oh;$("onote").textContent="серое — мало данных (меньше 5 задач)"+(d.dup_gate?` · дубли остановлены за 24 ч: ${d.dup_gate.stopped_24h} (${d.dup_gate.mode})`:"")+(d.forecast?` · бэклог хаба: ~${d.forecast.items} пунктов ≈ ${d.forecast.hours.expected} ч (${d.forecast.hours.optimistic}–${d.forecast.hours.pessimistic}), с 1-го раза ${Math.round(d.forecast.first_pass*100)}%`:"");
+}
+// One lamp opens the complete operational summary. Only machine-danger alarms may light up the PC state.
+let ALARM=null;
+const AG_LABEL={auth:"Входы и ключи",system:"Система и диски",watch:"Сроки, деньги и подписки",services:"Сервисы и архивы",data:"Свежесть данных"};
+// Traffic light (owner 2026-12-14/18): red ПЦ is a CLOSED list of things that need a decision within ~30 minutes and are expensive
+// (dying disk, disk wear/write rate, zero commit memory, hub dead, Claude login lost). Everything else that is broken is yellow ВН ("внимание").
+const RED_SYSTEM=/^(d_)?(disk_write|smart_critical|smart_media|smart_spare|smart_write|smart_wear)$|^(commit|supervisor|supervisor_stale)$/;
+const RED_AUTH=new Set(["claude_cli"]);
+function collectAlarm(d){
+  const groups={auth:[],system:[],watch:[],services:[],data:[]};
+  // outside the red list nothing is drawn red: bad -> warn (yellow dot)
+  const add=(group,severity,text,detail="")=>groups[group].push({severity:(group!=="system"&&group!=="auth"&&severity==="bad")?"warn":severity,text,detail});
+  const sys=d.alarm;
+  if(!sys)add("system","bad","Сервер не отдал системную проверку");
+  else for(const r of (sys.reasons||[]))add("system",RED_SYSTEM.test(r.code||"")?"bad":"warn",r.text||r.code);
+  for(const it of ((d.auth_registry&&d.auth_registry.items)||[])){
+    if(it.status==="broken")add("auth",RED_AUTH.has(it.id)?"bad":"warn",`${it.name}: вход слетел`,[it.detail,it.restore?`Как вернуть: ${it.restore}`:""].filter(Boolean).join(" · "));
+    else if(it.status==="unknown"&&it.probe)add("auth","info",`${it.name}: проверка ещё не дала ответа`,it.detail||"");
+  }
+
+  const watch=d.alarmist||{};
+  for(const a of (watch.alerts||[]))add("watch",a.severity==="bad"?"bad":"warn",`${a.name||a.id}: ${a.text||"требует внимания"}`,a.action||"");
+  if(watch.needs_data)add("watch","info",`По ${watch.needs_data} пунктам ещё нет исходных данных`,"Они перечислены в реестре наблюдения, но не считаются активной аварией");
+
+  const panels=(d.ewb_panels&&d.ewb_panels.panels)||[],pn={8772:"Пантеон",8770:"EWB",8773:"Карта"};
+  for(const p of panels.filter(x=>!x.alive))add("services","bad",`${pn[p.port]||p.task||"Панель"} (${p.port}) не отвечает`,p.note||"");
+  for(const a of ((d.nisaba&&d.nisaba.accounts)||[])){
+    const raw=a.archive_state||a.state||"UNKNOWN",name=a.account==="primary"?"Нисаба · Аккаунт A":"Нисаба · Аккаунт B";
+    if(raw==="BLOCKED_AUTH"||a.state==="NEEDS_TOKEN")add("services","bad",`${name}: нужна авторизация`,a.reason||"");
+    else if(raw==="BLOCKED_RATE_LIMIT")add("services","warn",`${name}: сервер ограничил запросы (429)`,a.reason||"");
+    else if(raw==="BLOCKED_WAF")add("services","warn",`${name}: проверка Cloudflare`,a.reason||"");
+    else if(raw==="BACKFILL_PENDING")add("services","warn",`${name}: продолжается довыгрузка`,a.pending_count!=null?`в очереди ${a.pending_count}`:"");
+    else if(a.last_run_at&&!a.last_run_success&&raw!=="RUNNING"&&raw!=="CONVERSATIONS_COMPLETE")add("services","warn",`${name}: последний проход не подтверждён`,a.reason||raw);
+  }
+  const tr=d.treasurer||{};
+  for(const line of (tr.human_lines||[]))add("services",Object.keys(tr.paused||{}).length?"warn":"bad",`Гарпагон: ${line}`);
+  if(d.wrong_source)add("services","bad","Хаб запущен не из канонического источника",typeof d.wrong_source==="string"?d.wrong_source:JSON.stringify(d.wrong_source));
+  for(const problem of (d.model_problems||[]))add("services","warn",`Модель недоступна: ${typeof problem==="string"?problem:JSON.stringify(problem)}`);
+
+  const cm=d.chat_memory||{},last=Date.parse(cm.last_success_utc||""),checked=Date.parse(cm.checked||"");
+  const age=Number.isFinite(last)?(Date.now()-last)/1000:null,watchAge=Number.isFinite(checked)?(Date.now()-checked)/1000:null;
+  if(cm.error||cm.stale||age==null||age>10800)add("data","bad","Память чатов устарела или недоступна",cm.error||"");
+  else if(cm.last_run_ok===false)add("data","warn","Последний проход памяти чатов завершился с замечанием",cm.last_note||"");
+  if(cm.vectors_stale)add("data","warn","Смысловой индекс чатов отстаёт",cm.vectors_pending!=null?`ждут ${cm.vectors_pending}`:"");
+  if(watchAge!=null&&watchAge>7200)add("data","warn",`Сторож памяти чатов молчит ${dur(watchAge)}`);
+
+  // Payments, subscriptions, auth and auxiliary services stay visible in the summary,
+  // but PC is reserved for danger to the machine itself (disk/SMART/RAM/temp/load and peers).
+  // ПЦ = red list only; ВН = any other broken thing in any group; ЗБС = nothing broken. "info" never lights the lamp.
+  const active=Object.values(groups).flat().filter(x=>x.severity!=="info"),bad=active.filter(x=>x.severity==="bad");
+  return {raw:sys||null,groups,active,bad,ok:active.length===0,tone:bad.length?"bad":active.length?"warn":"ok"};
+}
+function driveMetric(letter,m){
+  const rates=m.disk_rates||{},free=m.free_gb||{},smarts=m.smart_by_drive||{},smartRates=m.smart_rates_by_drive||{};
+  const r=rates[letter]||(letter==="C"?{mb_s:m.disk_mb_s,span_s:m.disk_span_s}:{}),s=smarts[letter]||(letter==="C"?m.smart||{}:{}),sr=smartRates[letter]||(letter==="C"?m.smart_rates||{}:{});
+  const f=(v,d=0)=>v==null?"—":Number(v).toFixed(d),fg=free[letter]??(letter==="C"?m.c_free_gb:null);
+  const bits=[`запись ${f(r.mb_s,1)} МБ/с за ${f((r.span_s||0)/60)} мин`,`свободно ${f(fg)} ГБ`,s.pct_used!=null?`износ ${s.pct_used}%`:"",sr.tb_per_day!=null?`SMART ${f(sr.tb_per_day,2)} ТБ/сут за ${f(sr.span_h)} ч`:"",s.spare!=null?`запас ${s.spare}%`:"",s.media_err!=null?`ошибки ${s.media_err}`:""];
+  return `<div class="drive"><b>${letter}:</b> ${bits.filter(Boolean).map(esc).join(" · ")}</div>`;
+}
+function alarmMetrics(A){
+  const m=(A.raw&&A.raw.measured)||{},f=(v,d=0)=>v==null?"—":Number(v).toFixed(d);
+  return `<div class="drives">${driveMetric("C",m)}${driveMetric("D",m)}</div><div class="m">%TEMP% ${f(m.temp_gb,1)} ГБ · процессов ${f(m.procs)} · commit ${f(m.commit_free_gb,1)} ГБ · фасад ${m.facade_health??"—"} · замер ${m.sampled_at?clk(m.sampled_at):"ещё не пришёл"}</div>`;
+}
+function paintAlarm(d){
+  const el=$("alarm");if(!el)return;
+  ALARM=collectAlarm(d);
+  // The letters live INSIDE the marker (owner 2026-12-12): ЗБС in the circle, ПЦ in the triangle; the stroke takes the tone colour via currentColor.
+  const A=ALARM,F="font-family=\"'Times New Roman', Georgia, serif\" font-weight=\"700\" fill=\"#000\" text-anchor=\"middle\"",
+    shape=A.ok?`<circle cx="50" cy="50" r="43" fill="#fff" stroke="currentColor" stroke-width="9"/><text x="50" y="62" ${F} font-size="34" textLength="58" lengthAdjust="spacingAndGlyphs">ЗБС</text>`
+      :A.tone==="warn"?`<rect x="9" y="9" width="82" height="82" rx="20" fill="#fff" stroke="currentColor" stroke-width="9"/><text x="50" y="62" ${F} font-size="34" textLength="46" lengthAdjust="spacingAndGlyphs">ВН</text>`
+      :`<path d="M50 7 L94 87 L6 87 Z" fill="#fff" stroke="currentColor" stroke-width="9" stroke-linejoin="round"/><text x="50" y="77" ${F} font-size="30" textLength="44" lengthAdjust="spacingAndGlyphs">ПЦ</text>`;
+  el.className=A.tone;
+  el.innerHTML=`<svg viewBox="0 0 100 100" aria-hidden="true">${shape}</svg>${A.ok?"":`<span class="n">${A.tone==="bad"?A.bad.length:A.active.length}</span>`}`;
+  const title=A.ok?"ЗБС: всё в порядке":(A.tone==="bad"?`ПЦ: срочно, ${A.bad.length}\n`+A.bad.map(x=>"• "+x.text).join("\n"):`ВН: требует внимания ${A.active.length}, срочного нет\n`+A.active.map(x=>"• "+x.text).join("\n"));
+  el.title=title;el.setAttribute("aria-label",title);
+  const pop=$("alarmpop");if(!pop.hidden)pop.innerHTML=alarmPopHtml();
+}
+function alarmPopHtml(){
+  const A=ALARM;if(!A)return '<h3>Сводка тревог ещё не пришла</h3>';
+  const pop=$("alarmpop");pop.className=A.tone;
+  const groups=Object.entries(A.groups).map(([key,items])=>{
+    const body=items.length?items.map(x=>`<div class="ai ${x.severity}"><i></i><span>${esc(x.text)}${x.detail?`<small>${esc(x.detail)}</small>`:""}</span></div>`).join(""):'<div class="alarm-okline">нет срабатываний</div>';
+    return `<div class="ag"><h4>${AG_LABEL[key]}</h4>${body}</div>`
+  }).join("");
+  const head=A.ok?"ЗБС — всё в порядке":A.tone==="bad"?`ПЦ — срочно, нужно решение в ближайшие полчаса: ${A.bad.length}`:`ВН — требует внимания: ${A.active.length}, срочного нет`;
+  return `<h3>${head}</h3>${groups}<div class="ag"><h4>Живые показатели накопителей</h4>${alarmMetrics(A)}</div><div class="m">ПЦ — только срочное и дорогое: умирающий диск, износ записью, нет памяти, хаб не работает, слетел вход Claude. Остальное сломанное — ВН (жёлтое) · касание — закрыть</div>`;
+}
+$("alarm").addEventListener("click",ev=>{ev.stopPropagation();const p=$("alarmpop"),open=p.hidden;if(open){p.innerHTML=alarmPopHtml();p.hidden=false}else p.hidden=true;$("alarm").setAttribute("aria-expanded",String(open))});
+$("alarmpop").addEventListener("click",()=>{$("alarmpop").hidden=true;$("alarm").setAttribute("aria-expanded","false")});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")$("alarmpop").hidden=true});
+// Chat memory (services/chat-memory): freshness chip from chat-memory.json (written every 30 min by AIYE-ChatMemory-Watch).
+// Staleness is judged against the browser clock too, so a dead watchdog cannot leave a green chip behind.
+function paintChatMemory(m){
+  const el=$("cmem");if(!el)return;
+  if(!m||!Object.keys(m).length){el.hidden=true;return}
+  el.hidden=false;
+  const ok=Date.parse(m.last_success_utc||""),ageS=Number.isFinite(ok)?(Date.now()-ok)/1000:null;
+  const chk=Date.parse(m.checked||""),watchS=Number.isFinite(chk)?(Date.now()-chk)/1000:null;
+  const stale=m.stale||m.error||ageS==null||ageS>10800,silent=watchS!=null&&watchS>7200;
+  const vstale=!!m.vectors_stale,tone=stale?"bad":(silent||m.last_run_ok===false||vstale)?"warn":"ok";
+  const lbl=m.error?"ошибка":stale?"устарело":vstale?"векторы отстают":"свежо";
+  el.innerHTML=`Память чатов · <b style="color:var(--${tone})">${lbl}${ageS!=null?" · "+dur(ageS).replace(/\s\d+с$/,""):""}</b>`;
+  el.title=["Память чатов: поиск по чатам Нисабы и Тота",
+    m.chats!=null?`чатов ${m.chats}, фрагментов ${m.chunks_total}`:"",
+    m.vector_model?`смысловой поиск (${m.vector_model}): векторов ${m.vectors_total}, ждут досчёта ${m.vectors_pending}${vstale?" — досчёт давно не проходил":""}`:"",
+    m.last_success_utc?`последний успешный проход ${new Date(m.last_success_utc).toLocaleString("ru-RU")}`:"успешного прохода нет",
+    m.last_run_ok===false?"последний проход завершился с замечанием: "+(m.last_note||""):"",
+    silent?`сторож не отвечает ${dur(watchS)}`:"",m.error||""].filter(Boolean).join("\n");
+}
+// Load strip: average running jobs per agent, piecewise time scale (week | 5 h | last hour), never scrolls
+const LC={claude:"#d97757",codex:"#3fa86b",codex2:"#2aa7a0",cursor:"#4a86e8",opencode:"#9a6ad8",openrouter:"#8a8f98"};
+function renderLoad(L,slots,names){
+  const el=$("load");if(!L||!L.segments){el.innerHTML="";return}
+  const W=1000,H=100,top=6,max=Math.max(L.peak,slots||0,1)*1.05,ag=Object.keys(LC);let x=0,svg="",gaps=0;
+  L.segments.forEach((sg,k)=>{
+    const sw=W*sg.width,bw=sw/sg.n;
+    for(let i=0;i<sg.n;i++){let y=H;
+      for(const a of ag){const v=(sg.series[a]||[])[i]||0;if(v<=0)continue;const h=(v/max)*(H-top);y-=h;svg+=`<rect x="${(x+i*bw).toFixed(2)}" y="${y.toFixed(2)}" width="${(bw+.15).toFixed(2)}" height="${h.toFixed(2)}" fill="${LC[a]}"/>`}}
+    x+=sw;if(k<L.segments.length-1)svg+=`<line x1="${x}" x2="${x}" y1="0" y2="${H}" stroke="var(--line)" stroke-dasharray="3 3"/>`
+  });
+  if(slots){const y=H-(slots/max)*(H-top);svg+=`<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="var(--dim)" stroke-width="1" stroke-dasharray="2 4"/>`}
+  const unit=b=>b>=3600?"1 ч":b>=300?"5 мин":"1 мин";
+  const cap=L.segments.map(s=>`<span style="width:${s.width*100}%">${s.label==="час"?"последний час":s.label==="5 часов"?"до 5 часов":"до недели"} · ${unit(s.bucket_s)}/столбец</span>`).join("");
+  el.innerHTML=`<div class="cap">${cap}</div><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${svg}</svg>
+    <div class="cap"><span>нагрузка: сколько задач работает одновременно · пунктир = слоты (${slots||"?"})</span><span>${ag.map(a=>`<i style="display:inline-block;width:.7rem;height:.7rem;background:${LC[a]};margin:0 .2rem 0 .7rem"></i>${esc((names||{})[a]||a)}`).join("")}</span></div>`
+}
+// Self-repair cases of the hub: candidates wait for the owner's decision (two-step buttons: no dialogs in a kiosk)
+function renderSleep(S){
+  const el=$("sleepwalk");if(!el)return;
+  if(!S){el.innerHTML='<div class="dim">нет данных</div>';return}
+  $("sleepnote").textContent=(S.enabled?(S.live?"вкл":"вкл · только журнал"):"выкл")+` · запусков ${S.runs_total||0}`+(S.active?` · идёт ${S.active}`:"");
+  let h=`<label style="cursor:pointer"><input type="checkbox" id="sleepsw" ${S.enabled?"checked":""}> Сомнамбулия: хаб сам берёт проект на простаивающем лимите (только ветка и PR, без влития)</label>`;
+  if(S.paused&&S.paused.length)h+=`<div class="bad">на паузе после пустых запусков: ${S.paused.map(esc).join(", ")}</div>`;
+  if(S.last)h+=`<div class="dim">последний такт ${esc(S.last.at||"")}: ${esc(S.last.reason||"")}${S.last.start?` → ${esc(S.last.start.agent)} / ${esc(S.last.start.project)}`:""}</div>`;
+  h+=`<div class="dim" style="margin-top:.4rem">Утренняя ревизия: открытых PR ${S.review_open||0}</div>`;
+  if(S.review&&S.review.length)h+=`<table><tr><th>PR</th><th>проект · пункт</th><th>агент</th><th>когда</th></tr>${S.review.map(p=>`<tr><td><a href="${esc(p.pr_url)}" target="_blank" rel="noopener">${esc(String(p.pr_url).replace(/^https:\/\/github.com\//,""))}</a></td><td>${esc(p.project)} · ${esc(p.item)}</td><td>${esc(((LAST&&LAST.names)||{})[p.agent]||p.agent)}</td><td class="dim">${esc(String(p.at||"").slice(0,16))}</td></tr>`).join("")}</table>`;
+  el.innerHTML=h;
+  const cb=$("sleepsw");
+  if(cb)cb.onchange=async()=>{try{await fetch("/api/sleepwalk",{method:"POST",headers:{"Content-Type":"application/json","X-AIYE-Dashboard":"1"},body:JSON.stringify({enabled:cb.checked})})}catch(e){}};
+}
+let CHROME_BUSY=false,CHROME_ERROR="";
+function renderChromeLimit(S){
+  const el=$("chromectl");if(!el)return;
+  S=S||{state:"off",requested_enabled:false,verified:false};
+  const verified=!!(S.verified&&S.limit_enabled),requested=!!S.requested_enabled;
+  const state=CHROME_BUSY?"starting":(S.state||"off");
+  const tone=verified?"ok":state==="error"||state==="restart_required"?"bad":requested?"warn":"dim";
+  const label=verified?"ON · 16 ГБ":CHROME_BUSY||state==="starting"?"ВКЛЮЧАЮ…":state==="restart_required"?"НУЖЕН ПЕРЕЗАПУСК":state==="error"?"ОШИБКА":"OFF";
+  const peak=Number(S.peak_job_memory_bytes||0)/1073741824;
+  const procs=Number(S.chrome_processes||0),inside=Number(S.inside_job||0),outside=(S.outside_job||[]).length;
+  $("chromenote").textContent=verified?`${inside}/${procs} процессов под лимитом`:requested?"проверяю охват":"без ограничения";
+  el.innerHTML=`<div class="memrow"><label class="memswitch" title="Общий предел памяти для всего дерева процессов Chrome"><input id="chromelimitsw" type="checkbox" role="switch" aria-label="Лимит памяти Chrome 16 ГБ" ${requested?"checked":""} ${CHROME_BUSY||window.__DATA__?"disabled":""}><span class="memtrack"></span></label><div class="memstate"><b style="color:var(--${tone})">${label}</b><span>общий потолок для всех вкладок и процессов</span></div></div><div class="memdetail">Chrome: ${procs} процессов${verified?` · внутри ${inside}${outside?` · вне ${outside}`:""} · пик ${peak.toFixed(1)} ГБ`:""}</div>${CHROME_ERROR?`<div class="memerror" title="${esc(CHROME_ERROR)}">${esc(CHROME_ERROR)}</div>`:""}`;
+  const cb=$("chromelimitsw");if(!cb||window.__DATA__)return;
+  cb.onchange=async()=>{
+    const enabled=cb.checked;
+    if(enabled&&!window.confirm("Включить общий лимит Chrome 16 ГБ?\n\nChrome на этом компьютере будет один раз штатно закрыт и снова открыт. Несохранённые формы, звонки и загрузки могут прерваться.")){cb.checked=false;return}
+    CHROME_BUSY=true;CHROME_ERROR="";renderChromeLimit({...S,requested_enabled:enabled,state:"starting"});
+    try{
+      const r=await fetch("/api/chrome-memory-limit",{method:"POST",headers:{"Content-Type":"application/json","X-AIYE-Dashboard":"1"},body:JSON.stringify({enabled})});
+      const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||`HTTP ${r.status}`);
+      if(LAST)LAST.chrome_memory_limit=j;CHROME_BUSY=false;renderChromeLimit(j)
+    }catch(e){CHROME_BUSY=false;CHROME_ERROR=e.message||String(e);renderChromeLimit(S)}
+  };
+}
+// Bug-report inbox (bugreports.py). Intake is automatic; working a report is only the owner's `aiye-exec doctor review <id>`.
+let BUGS=null;
+function paintBugs(B){
+  const el=$("bugnote");if(!el)return;BUGS=B||null;
+  if(!B){el.textContent="нет данных";return}
+  const ds=B.doctor_spend||{},sp=ds.tokens?fmtN(ds.tokens):"0",w=ds.wasted_runs?` · впустую ${ds.wasted_runs}`:"";
+  el.innerHTML=`<span class="chip c-queue" title="новые (open)">${B.open||0}</span><span class="chip c-run" title="взято (taken)">${B.taken||0}</span><span class="chip c-ok" title="решено (resolved)">${B.resolved||0}</span>`
+    +`<span class="dr ${ds.wasted_runs?"bad":""}" title="Расход доктора отдельной строкой">Доктор: ${sp} ток.${w}</span>`;
+  const pop=$("bugpop");if(pop&&!pop.hidden&&!pop.querySelector("details[open]"))pop.innerHTML=bugPopHtml();
+}
+function bugPopHtml(){
+  const B=BUGS;if(!B)return"<h3>Нет данных</h3>";
+  const rows=(B.recent||[]).map(r=>{const f=r.from||{};const who=esc(f.label||f.project||f.client||"—");
+    return `<details data-id="${esc(r.id)}"><summary><span class="st-${esc(r.status)}">${esc(r.status)}</span><span>${esc(r.kind)}</span><span class="sv-${esc(r.severity)}">${esc(r.severity)}</span><span title="${esc(r.title)}">${esc(r.title)}</span><span>${who}</span><span>${clk(r.received_at)}</span></summary><pre>…</pre></details>`}).join("")||'<div class="dim">пока пусто</div>';
+  const kinds=Object.entries(B.by_kind||{}).map(([k,v])=>`${esc(k)} ${v}`).join(" · ");
+  return `<h3>Багрепорты: новых ${B.open||0}, взято ${B.taken||0}, решено ${B.resolved||0}, не будет ${B.wont_fix||0}</h3><div class="dim" style="margin-bottom:.4rem">${kinds||"—"} · разбор — только <b>aiye-exec doctor review &lt;id&gt;</b></div>${rows}`;
+}
+$("bugsec").addEventListener("click",ev=>{ev.stopPropagation();const p=$("bugpop"),open=p.hidden;if(open){p.innerHTML=bugPopHtml();p.hidden=false}else p.hidden=true});
+$("bugpop").addEventListener("click",ev=>{ev.stopPropagation()});
+$("bugpop").addEventListener("toggle",async ev=>{const d=ev.target;if(!d.open||!d.dataset||!d.dataset.id)return;
+  try{const r=await fetch("/api/bug?id="+encodeURIComponent(d.dataset.id));d.querySelector("pre").textContent=JSON.stringify(await r.json(),null,2)}catch(e){d.querySelector("pre").textContent="не удалось прочитать: "+e}},true);
+document.addEventListener("click",()=>{const p=$("bugpop");if(p)p.hidden=true});
+function renderRepairs(R){
+  const el=$("repairs");if(!R){$("repsec").hidden=true;return}
+  const n=R.ready.length+R.attention_total,w=R.working_total;
+  $("repnote").textContent=`${R.ready.length} ждут решения · ${R.attention_total} требуют взгляда · ${w} в работе · закрыто ${R.closed}`;
+  REPS=Object.fromEntries(R.attention.map(c=>[c.case_id,c]));
+  const row=(c,cls)=>`<div class="rp${cls==="att"?" clk":""}" ${cls==="att"?`data-open="${c.case_id}"`:""}><span class="st ${cls}">${esc(c.label)}</span><div class="rl" title="${esc((c.hypotheses||[]).join(" | "))}">${esc(c.ticket||c.source_job||c.case_id)} · ${esc(c.failure_class||"")}${c.tests?` · тесты: <b>${esc(c.tests)}</b>`:""}${c.diffstat?` · ${esc(c.diffstat)}`:""} <span class="sub">— ${esc(c.reason||(c.proposal&&c.proposal.summary)||(c.hypotheses||[]).join("; "))}${c.result_sha?` · ${esc(c.result_sha.slice(0,8))}`:""}${c.merged?" · слито, ждёт перезапуска хаба":""}</span></div>
+    <div>${cls==="ready"&&!c.merged?`<button class="go" data-rep="merge" data-case="${c.case_id}">принять (слить)</button>`:""}${cls==="att"?`<button data-open="${c.case_id}">разобрать</button>`:c.merged?"":`<button class="no" data-rep="reject" data-case="${c.case_id}">откатить</button>`}</div></div>`;
+  let h=R.ready.map(c=>row(c,"ready")).join("")+R.attention.map(c=>row(c,"att")).join("")+R.working.map(c=>row(c,"")).join("");
+  el.innerHTML=h||'<div class="empty">ремонтов на проверке нет</div>';
+  if(!window.__DATA__)el.onclick=async ev=>{
+    const o=ev.target.closest("[data-open]");if(o&&!ev.target.closest("button[data-rep]")){openCard(o.dataset.open);return}
+    const b=ev.target.closest("button[data-rep]");if(!b)return;
+    if(!b.classList.contains("armed")){const t=b.textContent;b.classList.add("armed");b.textContent="точно? ещё раз";setTimeout(()=>{b.classList.remove("armed");b.textContent=t},5000);return}
+    b.disabled=true;
+    try{const r=await fetch("/api/repair",{method:"POST",headers:{"Content-Type":"application/json","X-AIYE-Dashboard":"1"},body:JSON.stringify({action:b.dataset.rep,case:b.dataset.case})});
+      if(!r.ok){const j=await r.json().catch(()=>({}));el.insertAdjacentHTML("afterbegin",`<div class="err">${esc(j.error||r.status)}</div>`);b.disabled=false;return}}catch(e){b.disabled=false;return}
+    tick()
+  }
+}
+// Control sheet of one provider: big buttons for stop (brick) and priority (road); the small icons in the row only show the state.
+const POSTH={"Content-Type":"application/json","X-AIYE-Dashboard":"1"};
+function ctlGroups(prov,auto){
+  const d=LAST,B=[...((d.blocked&&d.blocked.agents)||[]),...(d.gated_closed||[])],P=(d.pin&&d.pin.agents)||[];
+  const g=[];
+  if(auto){
+    g.push({t:"API",stop:"cursor:named",stopOn:B.includes("cursor:named")||B.includes("cursor"),stopHint:"только именные модели",pin:"cursor"});
+    g.push({t:"Auto",stop:"cursor_auto",stopOn:B.includes("cursor_auto")||B.includes("cursor"),stopHint:"Auto и Composer",pin:"cursor_auto"});
+  }else{
+    g.push({t:"",stop:prov,stopOn:B.includes(prov),stopHint:"не отдавать новую работу",pin:(d.pinnable||[]).includes(prov)?prov:null});
+    if((d.named_blockable||[]).includes(prov))g.push({t:"именные",stop:prov+":named",stopOn:B.includes(prov+":named"),stopHint:"только именные модели",pin:null});
+  }
+  return g.map(x=>({...x,pinOn:!!x.pin&&P.includes(x.pin)}));
+}
+function ctlRows(){
+  const d=LAST,out=[];
+  for(const p of d.limits){
+    const ag=AGN(p.provider);
+    if(ag==="cursor_auto"||!((d.pinnable||[]).includes(ag)||ag==="mai"))continue;   // only hub executors: GigaChat, Ollama and RDC have no stop
+    const auto=ag==="cursor"&&d.limits.some(x=>x.provider==="cursor_auto");
+    const gs=ctlGroups(ag,auto).filter(g=>g.stop||g.pin);
+    if(!gs.length)continue;
+    const name=auto?"Cursor":String(p.name).split(" · ")[0];
+    gs.forEach(g=>out.push({prov:ag,name:name+(g.t?" · "+g.t:""),...g}));
+  }
+  return out;
+}
+function ctlHtml(prov,auto){
+  const d=LAST,mode=(d.pin&&d.pin.mode)||"all";
+  const rows=ctlRows().map(x=>`<div class="cg${x.prov===AGN(prov)?" hl":""}"><div class="gt">${esc(x.name)}</div>
+    <button class="cb brick${x.stopOn?" on":""}" data-act="blk" data-name="${esc(x.stop)}">${BRICK}<span>Стоп<small>${x.stopOn?"остановлен":"работает"}</small></span></button>
+    ${x.pin?`<button class="cb road${x.pinOn?" on":""}" data-act="pin" data-name="${esc(x.pin)}">${ROAD}<span>Приоритет<small>${x.pinOn?"включён":"выключен"}</small></span></button>`:"<div></div>"}</div>`).join("");
+  const anyPin=ctlRows().some(x=>x.pinOn);
+  const modes=anyPin?`<div class="modes"><button class="cb${mode==="all"?" on":""}" data-act="mode" data-mode="all">приоритет: всё, включая топ-тир</button><button class="cb${mode==="not_top"?" on":""}" data-act="mode" data-mode="not_top">приоритет: кроме топа</button></div>`:"";
+  return `<div class="box ctl"><span class="x" data-x="1" title="закрыть (Esc)">×</span><h3>Исполнители: стоп и приоритет</h3>
+    <div class="meta">Касание любой строки открывает это окно, твоя строка подсвечена рамкой. Кнопка применяется сразу, цветная = включено. Максимум два приоритета.</div>${rows}${modes}
+    <div class="acts"><button data-x="1">Закрыть<small>Esc или нажми мимо окна</small></button></div></div>`;
+}
+function openCtl(prov,auto){
+  if(!LAST)return;
+  const box=$("card");
+  const paint=()=>{box.innerHTML=ctlHtml(prov,auto);box.hidden=false};
+  paint();
+  box.onclick=async ev=>{
+    if(ev.target===box||ev.target.closest("[data-x]")){box.hidden=true;return}
+    const b=ev.target.closest("button[data-act]");if(!b||b.disabled)return;
+    const d=LAST,B=[...((d.blocked&&d.blocked.agents)||[]),...(d.gated_closed||[])],P=(d.pin&&d.pin.agents)||[];
+    let url,body;
+    if(b.dataset.act==="blk"){
+      const n=b.dataset.name,on=B.includes(n)||(n!=="cursor"&&n.startsWith("cursor")&&B.includes("cursor"));
+      const next=B.filter(x=>x!==n&&!(n.startsWith("cursor")&&x==="cursor"));
+      if(!on)next.push(n);
+      url="/api/block";body={agent:n,blocked:!on,agents:next}; // agents keeps a cached page compatible during supervisor handover
+    }else if(b.dataset.act==="pin"){
+      const n=b.dataset.name,on=P.includes(n);
+      if(!on&&P.length>=2){b.insertAdjacentHTML("afterend",'<div class="err">уже выбрано два приоритета: сними один</div>');return}
+      url="/api/pin";body={agents:on?P.filter(x=>x!==n):[...P,n]};
+    }else{url="/api/pin";body={agents:P,mode:b.dataset.mode}}
+    b.disabled=true;
+    try{
+      const r=await fetch(url,{method:"POST",headers:POSTH,body:JSON.stringify(body)});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok){b.disabled=false;box.querySelector(".box").insertAdjacentHTML("beforeend",`<div class="err">${esc(j.error||r.status)}</div>`);return}
+      if(url==="/api/block"){LAST.blocked={...(LAST.blocked||{}),agents:j.agents||[]};LAST.gated_closed=j.gated_closed||[]}
+      else LAST.pin={...(LAST.pin||{}),agents:j.agents||[],mode:j.mode||(LAST.pin||{}).mode||"all"};
+      render(LAST);paint();
+    }catch(e){b.disabled=false;box.querySelector(".box").insertAdjacentHTML("beforeend",'<div class="err">Не удалось изменить состояние: проверь связь с хабом и повтори нажатие.</div>')}
+  };
+}
+// Card for a case that "needs a look": what broke, what the hub did, how it ended, and the decisions in plain words (two clicks each).
+let REPS={};
+function renderPlans(P){
+  const el=$("plans");if(!P){el.innerHTML='<div class="empty">нет планов</div>';return}
+  const n=P.pending;const total=P.total;
+  $("plannote").textContent=`${n} ждут решения · ${total} всего`;
+  if(!P.rows.length){el.innerHTML='<div class="empty">нет планов</div>';return}
+  let h='<table>';
+  for(const r of P.rows){
+    const k=r.kind==="plan"?"план":"заказ";
+    const goal=r.ticket||(r.goal?r.goal.slice(0,60)+(r.goal.length>60?"…":""):k+" "+r.short_id);
+    const done=r.moves_done!=null?`${r.moves_done}/${r.moves_total} шагов`:'';
+    const fc=r.forecast_min!=null?`≈${r.forecast_min} мин`:'';
+    const dec=r.needs_decision?'<span class="dec"> ⚑</span>':'';
+    const badge=`<span class="badge ${r.needs_decision?'warn':r.kind==='order'&&r.label==='готово к приёмке'?'ok':''}">${esc(r.label)}</span>`;
+    h+=`<tr><td>${esc(k)} ${esc(r.short_id)}</td><td>${esc(goal)}${dec}</td><td>${badge}${done?` <span class="dim">${esc(done)}</span>`:""}${fc?` <span class="dim">${esc(fc)}</span>`:""}</td></tr>`;
+  }
+  el.innerHTML=h+'</table>';
+}
+
+const hm=iso=>iso?new Date(iso).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"—";
+function openCard(cid){
+  const c=REPS[cid],box=$("card");if(!c)return;
+  const s=c.source||{};
+  box.innerHTML=`<div class="box"><h3>${esc(c.ticket||s.job||c.case_id)}</h3>
+    <div class="meta">${esc(c.label)} · класс сбоя: ${esc(c.failure_class||"?")} · случай ${esc(c.case_id)}</div>
+    <h4>Что сломалось</h4><div>задача <span class="mono">${esc(s.job||"?")}</span> · роль «${esc(s.role||"?")}» · ${esc(s.model||"?")} (${esc(s.provider||"?")}) · итог: ${esc(s.outcome||"?")}${s.attempt>1?` · попытка ${s.attempt}`:""}</div>
+    <h4>Что сделал хаб</h4><div class="tl">${(c.timeline||[]).map(e=>`<span>${hm(e.at)}</span><span>${esc(e.what)}${e.why?` — ${esc(e.why)}`:""}</span>`).join("")}</div>
+    <h4>Чем кончилось</h4><div>${esc(c.reason||"—")}. Гипотезы хаба: ${esc((c.hypotheses||[]).join("; ")||"нет")}. Исправления нет: кода, диффа и тестов по этому случаю не существует.</div>
+    ${c.investigation_tail?`<h4>Хвост лога расследования</h4><pre>${esc(c.investigation_tail)}</pre>`:c.sensitive?`<h4>Лог скрыт</h4><div class="dim">случай помечен чувствительным</div>`:""}
+    <div class="acts">
+      <button class="go" data-do="retry">Расследовать заново<small>хаб запустит ещё одно расследование (один запуск модели)</small></button>
+      <button class="no" data-do="reject">Забить<small>закрыть без последствий: код не трогаем, хаб эту поломку больше не разбирает</small></button>
+      <button data-do="close">Закрыть окно<small>ничего не решать, случай останется в списке</small></button>
+    </div></div>`;
+  box.hidden=false;
+  box.onclick=async ev=>{
+    if(ev.target===box){box.hidden=true;return}
+    const b=ev.target.closest("button[data-do]");if(!b)return;
+    if(b.dataset.do==="close"){box.hidden=true;return}
+    if(!b.classList.contains("armed")){const t=b.innerHTML;b.classList.add("armed");b.innerHTML="Точно? Нажми ещё раз<small>отмена: подожди 5 секунд</small>";setTimeout(()=>{b.classList.remove("armed");b.innerHTML=t},5000);return}
+    b.disabled=true;
+    try{const r=await fetch("/api/repair",{method:"POST",headers:{"Content-Type":"application/json","X-AIYE-Dashboard":"1"},body:JSON.stringify({action:b.dataset.do,case:cid})});
+      if(!r.ok){const j=await r.json().catch(()=>({}));box.querySelector(".box").insertAdjacentHTML("beforeend",`<div class="err">${esc(j.error||r.status)}</div>`);b.disabled=false;return}}
+    catch(e){b.disabled=false;return}
+    box.hidden=true;tick()
+  }
+}
+document.addEventListener("keydown",e=>{if(e.key==="Escape")$("card").hidden=true});
+// Card of one job (running, queued or finished): GET /api/job?id=… (job_card.py), everything read-only.
+const kv=(k,v)=>v==null||v===""?"":`<span>${k}</span><span>${v}</span>`;
+const jl=id=>id?`<span class="jl" data-j="${esc(id)}">${esc(String(id).replace("jx-","").slice(0,8))}</span>`:"";
+const KIND_RU={claude_code:"Claude Code",codex:"Codex",cursor:"Cursor",explicit:"задан вызывающим",hub_internal:"создана самим хабом, не чат"};
+function chatText(c){
+  if(!c)return `<span class="dim">не записано: задача создана до появления записи чата, или вызывающий не сообщил сессию</span>`;
+  if(c.kind==="hub_internal")return esc(KIND_RU.hub_internal);
+  const sid=s=>esc(String(s).length>14?String(s).slice(0,8)+"…":s);
+  return [c.label?`<b>${esc(c.label)}</b>`:"",esc(KIND_RU[c.kind]||c.kind||""),c.session_id?`сессия <span class="mono" title="${esc(c.session_id)}">${sid(c.session_id)}</span>`:"",c.host_session?`окно <span class="mono" title="${esc(c.host_session)}">${sid(c.host_session)}</span>`:"",c.cwd?`папка <span class="mono">${esc(c.cwd)}</span>`:""].filter(Boolean).join(" · ")
+}
+const STATE_RU={SUCCEEDED:"готово",FAILED:"сбой",TIMED_OUT:"вышло время",CANCELLED:"отменена",RUNNING:"идёт",QUEUED:"в очереди"};
+async function openJob(id){
+  const box=$("card");box.hidden=false;
+  box.innerHTML=`<div class="box"><span class="x" data-x="1">×</span><h3>${esc(id)}</h3><div class="meta">загружаю…</div></div>`;
+  box.onclick=ev=>{if(ev.target===box||ev.target.closest("[data-x]")){box.hidden=true;return}const l=ev.target.closest("[data-j]");if(l)openJob(l.dataset.j)};
+  let c;try{const r=await fetch("/api/job?id="+encodeURIComponent(id),{cache:"no-store"});if(!r.ok)throw new Error(r.status);c=await r.json()}
+  catch(e){box.querySelector(".meta").textContent="карточка недоступна ("+e.message+"): задача старая, или хаб ещё не перезапущен с новым кодом";return}
+  const w=c.who||{},k=c.work||{},b=c.belongs,m=c.model||{},ln=c.links||{},rs=c.result||{},g=c.gates||{},sm=rs.summary||{};
+  const dur2=rs.started_at&&rs.ended_at?dur((new Date(rs.ended_at)-new Date(rs.started_at))/1000):"";
+  box.innerHTML=`<div class="box"><span class="x" data-x="1" title="закрыть (Esc)">×</span>
+    <h3>${esc(k.ticket||c.id)}</h3>
+    <div class="meta"><span class="mono">${esc(c.id)}</span> · ${esc(STATE_RU[c.state]||c.state)}${c.quality?` · качество: ${esc(c.quality)}`:""}${c.reason&&c.reason!=="exit=0"?` · ${esc(c.reason)}`:""}</div>
+    ${sm["Итог"]?`<div>${esc(sm["Итог"])}</div>`:""}${sm["Дальше"]?`<div class="note">${esc(sm["Дальше"])}</div>`:""}
+    <h4>Кто запустил</h4><div class="kv">${kv("отправитель (клиент)",esc(w.client||"?"))}${kv("чат",chatText(w.caller))}${kv("исполнитель",esc(w.agent||"?"))}${kv("роль",esc(w.role||"?")+(w.role_source?` <span class="dim">(${esc(w.role_source)})</span>`:""))}${kv("режим · вид",esc((w.mode||"?")+" · "+(w.kind||"?")))}${kv("создана",esc(w.created_at||""))}</div>
+    <h4>К чему относится</h4><div class="kv">${kv("тикет",esc(k.ticket||"без тикета")+(k.ticket_source?` <span class="dim">(${esc(k.ticket_source)})</span>`:""))}${kv("репозиторий",esc(k.repo||k.project_target||""))}${kv("цель",esc(k.purpose||""))}${kv("попытка",k.attempt>1?esc(k.attempt):"")}${kv("повтор задачи",jl(k.retry_of))}${kv("эксперимент",k.experiment?"да":"")}
+      ${b?kv(esc(b.kind),`<span class="mono">${esc(b.id)}</span>${b.step?` · шаг «${esc(b.step)}»`:""}${b.state?` · ${esc(b.state)}`:""}`)+kv("цель пайплайна",esc(b.goal||"(файл плана не найден)"))+(b.outcome?kv("ожидаемый итог",esc(b.outcome)):"")+(Object.keys(b.steps||{}).length?kv("шаги",Object.entries(b.steps).map(([s,j])=>`${esc(s)}: ${jl(j)}`).join(" ")):""):kv("пайплайн","нет: задача одиночная")}</div>
+    <h4>Почему эта модель</h4><div class="kv">${kv("модель",esc(m.model||"родная модель CLI")+(m.tier?` · уровень «${esc(m.tier)}»`:""))}${kv("срочность",esc(m.urgency||""))}</div><ul>${(m.why||[]).map(x=>`<li>${esc(x)}</li>`).join("")}</ul>
+    <h4>Связи и субагенты</h4><div class="kv">${kv("родитель",jl(ln.parent))}${kv("ждёт результата",jl(ln.after))}${kv("глубина",ln.depth?esc(ln.depth):"")}${kv("дочерние задачи",ln.children_total?(ln.children||[]).map(jl).join("")+(ln.children_total>(ln.children||[]).length?` и ещё ${ln.children_total-ln.children.length}`:""):"нет")}</div><div class="note">${esc(ln.note||"")}</div>
+    <h4>Результат</h4><div class="kv">${kv("длилась",esc(dur2))}${kv("ходы",c.turns&&c.turns.used!=null?`turns ${c.turns.used}/${c.turns.max}`+(c.turns.loop_suspect?` <span class="badge loop">loop?</span>`:""):"")}${kv("код выхода",rs.exit_code!=null?esc(rs.exit_code):"")}${kv("ошибка",esc(rs.error_class||""))}${kv("доказательство",esc(rs.evidence||""))}${kv("изменено файлов",rs.files_modified?esc(rs.files_modified):"")}${kv("коммиты",(rs.commits||[]).length?esc(rs.commits.join(", ")):"")}${kv("тесты",rs.tests?esc(JSON.stringify(rs.tests)):"")}${kv("публикация",Object.keys(rs.publish||{}).length?esc(Object.entries(rs.publish).map(([a,s])=>a+": "+s).join(" · ")):"")}${kv("проверка среды",esc((g.ecology||"")+(g.mount&&g.mount!=="NOT_REQUESTED"?" · mount "+g.mount:"")))}${kv("запись разрешена",g.write_authorized==null?"":g.write_authorized?"да":"нет")}</div>
+    ${c.sensitive?`<h4>Задание и логи</h4><div class="dim">скрыты: задача помечена чувствительной</div>`:`${c.prompt_head?`<h4>Задание (начало)</h4><pre>${esc(c.prompt_head)}</pre>`:""}${c.stdout_tail?`<h4>Вывод (конец)</h4><pre>${esc(c.stdout_tail)}</pre>`:""}${c.stderr_tail?`<h4>stderr (конец)</h4><pre>${esc(c.stderr_tail)}</pre>`:""}`}
+    <div class="acts"><button data-x="1">Закрыть<small>Esc или клик мимо окна</small></button></div></div>`
+}
+if(!window.__DATA__)$("runq").addEventListener("click",ev=>{const t=ev.target.closest("tr[data-job]");if(t)openJob(t.dataset.job)});
+// Link light: judged only by data actually arriving. lastOk = when a valid /data.json last came back.
+// green < 45 s since last data, yellow 45 s..2 min, red > 2 min (or the hub reports itself not RUNNING).
+let lastOk=0,lastFetch=0,hubDown=false;const t0=Date.now();
+function paintLink(){
+  if(window.__DATA__)return;
+  const el=$("link");el.hidden=false;
+  const ref=lastFetch||t0,age=(Date.now()-ref)/1000;
+  const sourceAge=lastOk?(Date.now()-lastOk)/1000:0;
+  const since=age<60?`${Math.round(age)} с`:`${Math.floor(age/60)} мин`;
+  let st,txt;
+  if(!lastOk&&age<45){st="warn";txt="подключение…"}
+  else if(hubDown&&age<120){st="bad";txt="хаб не работает (супервизор не RUNNING)"}
+  else if(age<35&&sourceAge<45){st="ok";txt="связь есть"}
+  else if(age<35){st="warn";txt="снимок "+Math.round(sourceAge)+" с"}
+  else if(age<120){st="warn";txt="обновление "+since}
+  else{st="bad";txt=`НЕТ СВЯЗИ · ${since}${lastOk?"":" (данных не было)"}`}
+  el.className="pill link "+st;el.innerHTML=`<i></i>${txt}`;
+  el.title="Соединение с Hub: "+txt+(sourceAge>0?" · последний снимок "+Math.round(sourceAge)+" секунд назад":"");
+  document.body.classList.toggle("dead",st==="bad")
+}
+// Nisaba: status ≠ last Windows task exit. Show the age of actual archive
+// activity and the reason; never leave an unchanging "сбой" label in the kiosk.
+let lastNisabaSnapshot=null;
+let lastThothCatalog=null;
+function nisabaElapsed(iso, detailed=false){
+  const ts=Date.parse(iso||"");
+  if(!Number.isFinite(ts))return detailed?"нет достоверного времени":"?";
+  const minutes=Math.max(0,Math.floor((Date.now()-ts)/60000));
+  if(minutes<1)return detailed?"меньше минуты":"<1м";
+  if(minutes<60)return detailed?minutes+" мин":minutes+"м";
+  const h=Math.floor(minutes/60),m=minutes%60;
+  if(h<48)return detailed?h+" ч "+m+" мин":h+"ч";
+  const days=Math.floor(h/24);
+  return detailed?days+" д "+(h%24)+" ч":days+"д";
+}
+function nisabaDisplay(item){
+  // archive_state also works against a still-running old Hub Python module,
+  // which can incorrectly return FAILED even though the archival run finished.
+  const raw=item.archive_state||item.state||"UNKNOWN";
+  const age=nisabaElapsed(item.last_run_at);
+  if(item.state==="RUNNING")return {label:"идёт",tone:"warn",kind:"идёт проход"};
+  if(item.state==="NEEDS_TOKEN"||raw==="BLOCKED_AUTH")
+    return {label:"нужен вход · "+age,tone:"bad",kind:"нужна авторизация"};
+  if(raw==="BACKFILL_PENDING")
+    return {label:age+" · довыгрузка",tone:"warn",kind:"штатный проход; очередь довыгрузки"};
+  if(raw==="CONVERSATIONS_COMPLETE")
+    return {label:age+" · диалоги",tone:"ok",kind:"тексты сохранены; вложения отдельно"};
+  if(raw==="BLOCKED_RATE_LIMIT")
+    return {label:"429 · "+age,tone:"warn",kind:"ограничение 429 в последней попытке"};
+  if(raw==="BLOCKED_WAF")return {label:"WAF · "+age,tone:"warn",kind:"проверка Cloudflare"};
+  if(raw==="COMPLETE"&&item.last_run_success)
+    return {label:age+" · готово",tone:"ok",kind:"успешная полная квитанция"};
+  if(item.last_run_at)return {label:age+" · проверка",tone:"warn",kind:"последний проход не подтверждён"};
+  return {label:"нет квитанции",tone:"warn",kind:"нет достоверной квитанции"};
+}
+// Second fact per account: has Thoth's catalog caught up with the archive?
+// (feed: thoth_freshness.py <- thoth.chatgpt_follow, every minute)
+function thothDisplay(t){
+  if(!t)return {label:"Тот —",tone:"",kind:"нет данных от Тота"};
+  const age=nisabaElapsed(t.catalog_synced_utc);
+  if(t.state==="STALE")return {label:"Тот ? "+nisabaElapsed(t.checked_utc),tone:"bad",kind:"наблюдатель Тота молчит с "+nisabaElapsed(t.checked_utc,true)+" назад"};
+  if(t.state==="NO_ARCHIVE")return {label:"Тот: нет архива",tone:"bad",kind:"папка архива Нисабы не найдена"};
+  if(t.state==="BEHIND"){
+    const n=t.lag_conversations,w=n%10===1&&n%100!==11?"чат":(n%10>=2&&n%10<=4&&(n%100<12||n%100>14)?"чата":"чатов");
+    return {label:"Тот −"+n+" "+w,tone:"warn",kind:"каталог Тота не знает "+n+" бесед из архива (догоняет)"};
+  }
+  return {label:"Тот ✓ "+age,tone:"ok",kind:"каталог Тота догнал архив "+nisabaElapsed(t.catalog_synced_utc,true)+" назад"};
+}
+function paintNisaba(snapshot,thoth){
+  if(thoth)lastThothCatalog=thoth;
+  if(snapshot?.accounts?.length)lastNisabaSnapshot=snapshot;
+  const data=lastNisabaSnapshot;
+  if(!data)return;
+  const snapshotAge=nisabaElapsed(data.at,true);
+  for(const item of (data.accounts||[])){
+    const el=document.getElementById("nisaba-"+item.account);
+    if(!el)continue;
+    const view=nisabaDisplay(item);
+    el.className="pill link nisaba-marker "+view.tone;
+    const name=item.account==="primary"?"Аккаунт A":"Аккаунт B";
+    const dot=document.createElement("i");
+    const tv=thothDisplay(lastThothCatalog?.accounts?.[item.account]);
+    const sep=document.createElement("span");sep.className="sep";
+    const th=document.createElement("span");th.className="thoth "+tv.tone;th.textContent=tv.label;
+    el.replaceChildren(dot,document.createTextNode(name+" · "+view.label),sep,th);
+    const queue=Number.isFinite(Number(item.pending_count))?Number(item.pending_count):null;
+    const lastGood=item.last_healthy_run_at
+      ? "последний штатный проход "+nisabaElapsed(item.last_healthy_run_at,true)+" назад"
+      : "нет подтверждённого штатного прохода";
+    const lastTry=item.last_run_at
+      ? "последняя попытка "+nisabaElapsed(item.last_run_at,true)+" назад"
+      : "время последней попытки неизвестно";
+    const pending=queue!=null?"в очереди "+queue+" диалогов":"очередь уточняется";
+    el.title=[name,view.kind,item.reason||"",lastTry,lastGood,
+      "JSON: "+(item.conversation_json_done??"?"),pending,
+      "Каталог Тота: "+tv.kind,
+      "данные панели получены "+snapshotAge+" назад"].filter(Boolean).join(" · ");
+    el.setAttribute("aria-label",el.title);
+  }
+}
+async function tick(){
+  try{
+    let d=window.__DATA__;
+    if(!d){const ac=new AbortController(),to=setTimeout(()=>ac.abort(),8000);
+      try{const r=await fetch("/data.json",{cache:"no-store",signal:ac.signal});if(!r.ok)throw new Error(r.status);d=await r.json()}finally{clearTimeout(to)}
+      if(!d||!d.now)throw new Error("empty");
+      if(d.ui&&window.__UI__&&d.ui!==window.__UI__){location.reload();return}   // the page changed on the hub: a kiosk reloads itself
+      lastFetch=Date.now();lastOk=Date.now()-(d.age_s||0)*1000;hubDown=(d.supervisor||{}).status!=="RUNNING"}
+    render(d)
+    paintNisaba(d.nisaba,d.thoth_catalog)
+  }catch(e){$("clock").textContent="нет связи с хабом"}
+  paintLink();
+  if(!window.__DATA__)setTimeout(tick,10000)
+}
+$("shares").title="Касание: развернуть доли маршрутизации по исполнителям";
+$("shares").tabIndex=0;
+$("shares").setAttribute("role","button");
+$("shares").addEventListener("click",()=>{$("shares").classList.toggle("expanded")});
+$("shares").addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();$("shares").click()}});
+setInterval(paintLink,1000);
+// Update elapsed time even when /data.json is offline or a cached snapshot repeats.
+setInterval(()=>{if(lastNisabaSnapshot)paintNisaba(lastNisabaSnapshot)},30000);
+tick();
+</script>
+</body>
+</html>

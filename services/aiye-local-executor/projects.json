@@ -1,0 +1,301 @@
+{
+  "schema": "AIYE_PROJECT_REGISTRY_v1",
+  "note": "name -> canonical checkout; see project_registry.py",
+  "projects": [
+    {
+      "name": "projecta",
+      "slug": "OWNER/projecta",
+      "path": "C:\\projects\\projecta",
+      "aliases": [
+        "Рубеж"
+      ],
+      "default_ref": "master",
+      "origin_default": true,
+      "work_ticket_prefix": "PROJECTA",
+      "pr_required_checks": [
+        "branch and PR policy",
+        "compile",
+        "secret scan",
+        "unit (py3.10, ubuntu-latest)",
+        "unit (py3.10, windows-latest)",
+        "unit (py3.14, ubuntu-latest)",
+        "unit (py3.14, windows-latest)"
+      ],
+      "proteus": "",
+      "note": "Canonical existing repository; ordinary observed use only, no merge authority.",
+      "confirmed": true
+    },
+    {
+      "name": "projectg",
+      "path": "C:\\projects\\projectg\\code",
+      "aliases": [
+        "Тримурти",
+        "projectg-factory"
+      ],
+      "default_ref": "integration/trm-consolidation-20261214",
+      "proteus": "entity.project.projectg",
+      "note": "Owner-confirmed single product root C:\\projects\\projectg (junction D:\\projects\\projectg); existing OWNER/projectg code checkout. Consolidation in progress; donor registrations retained until independently accepted parity. Not a release or branch-policy promotion.",
+      "confirmed": true
+    },
+    {
+      "name": "aorus-ecosystem-live",
+      "path": "C:\\projects\\aorus-ecosystem-live",
+      "aliases": [
+        "hub",
+        "aorus",
+        "habibi-hub",
+        "хаб"
+      ],
+      "default_ref": "",
+      "proteus": "",
+      "note": "AORUS hub, the only canonical checkout",
+      "confirmed": true,
+      "backlog": {
+        "kind": "git",
+        "file": "docs/HUB_BACKLOG.md",
+        "tasks_dir": "docs/tasks",
+        "push": "none",
+        "note": "owner 2026-12-03: docs/HUB_BACKLOG.md is the hub backlog; backlogs/llm-hub.md is the older long list"
+      }
+    },
+    {
+      "name": "projectb",
+      "path": "C:\\projects\\projectb",
+      "aliases": [],
+      "default_ref": "",
+      "proteus": "",
+      "note": "",
+      "confirmed": true
+    },
+    {
+      "name": "projectd",
+      "path": "C:\\projects\\projectd",
+      "aliases": [
+        "projectd"
+      ],
+      "default_ref": "",
+      "proteus": "",
+      "note": "projectd-* are donors/candidates",
+      "confirmed": true
+    },
+    {
+      "name": "server1",
+      "path": "C:\\projects\\server1",
+      "aliases": [],
+      "default_ref": "",
+      "proteus": "",
+      "note": "",
+      "confirmed": true
+    },
+    {
+      "name": "projecte",
+      "path": "C:\\projects\\projecte",
+      "aliases": [],
+      "default_ref": "main",
+      "proteus": "",
+      "note": "OWNER/Projecte; existing main worktree via junction to D:\\AI\\_projecte-integration-20261201; shared Git directory preserved",
+      "confirmed": true
+    },
+    {
+      "name": "projectc",
+      "path": "C:\\projects\\projectc",
+      "aliases": [],
+      "default_ref": "",
+      "proteus": "",
+      "note": "Owner authorized canonical checkout of existing OWNER/projectc 2026-12-12",
+      "confirmed": true
+    }
+  ],
+  "duplicates": [
+    {
+      "path": "C:\\projects\\HYDRA",
+      "of": "hydra",
+      "note": "old-hydra1 junction into projecth"
+    },
+    {
+      "path": "C:\\projects\\HYDRA",
+      "of": "hydra",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\WhiteCrow-RRG-Main-QA-20261123",
+      "of": "whitecrow",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\WhiteCrow-RRG-Receiver-20261123",
+      "of": "whitecrow",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\agentum-interface-field-20261120",
+      "of": "agentum-gui-feed",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\agentum-interface-in-use-20261120",
+      "of": "agentum-gui-feed",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\aorus-indago-full-20261020",
+      "of": "aorus-ecosystem-live",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\projectd-appelles",
+      "of": "projectd",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\projectd-a23-donor",
+      "of": "projectd",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\projectd-dec017-candidate",
+      "of": "projectd",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\projectd-w1-intake-salvage",
+      "of": "projectd",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\projectd-w1-promgraph-salvage",
+      "of": "projectd",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\projectd-docs-contract-r0",
+      "of": "projectd",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\projectd-docs-provider-review-r1",
+      "of": "projectd",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\projectd-docs-r1d-integrate-20261124",
+      "of": "projectd",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\henrich-morph-autonomy-20261119",
+      "of": "henrich-runtime",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-admin-mint-20261123",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-projectb-assigned-web-qa-20261124",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-projectb-integrated-20261124",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-autonomous-20261123",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-mint-corpus-qa-20261123",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-mint-cutover-qa-20261123",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-mint-interview-sandbox-20261123",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-polyvariant-20261124",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-sas-hotfix-20261122",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-telegram-qa-20261125",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-w01-ab-candidate-20261124",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-w01-integration-20261124",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pallada-w01-structural-cw-20261125",
+      "of": "pallada",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\pedvuzy-autonomous-event-classifier",
+      "of": "pedvuzy-autonomous",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\whitecrow-antonova-direct-20261019",
+      "of": "whitecrow",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\whitecrow-antonova-integration-20261019",
+      "of": "whitecrow",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\whitecrow-antonova-pilot-20261019",
+      "of": "whitecrow",
+      "note": "variant/worktree/donor by name; audit before use"
+    },
+    {
+      "path": "C:\\projects\\nisaba-thoth-archive",
+      "of": "thoth",
+      "note": "historical ChatGPT archive of the Thoth work; NOT the Thoth repo"
+    },
+    {
+      "path": "C:\\projects\\thoth",
+      "of": "thoth",
+      "note": "junction to D:\\projects\\thoth (container: repo/ + trees/); the canonical clone is repo/ @main"
+    },
+    {
+      "path": "C:\\projects\\thoth-roundtrip-20261122",
+      "of": "thoth",
+      "note": "parent clone of OWNER/thoth; the registered worktree is a linked worktree of it"
+    },
+    {
+      "path": "C:\\projects\\thoth-t6-integration-20261124",
+      "of": "thoth",
+      "note": "old T6 integration worktree @9778afc; superseded by the registered worktree"
+    },
+    {
+      "path": "C:\\projects\\scientific-git-workflows-20261104",
+      "of": "scigit",
+      "note": "historical SciGit checkout; canonical catalog moved to projectg-article-portfolio on 2026-12-10"
+    }
+  ]
+}

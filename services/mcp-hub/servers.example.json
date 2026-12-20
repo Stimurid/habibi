@@ -1,0 +1,21 @@
+{
+  "servers": {
+    "scihub": {
+      "command": "C:\\AI\\scihub\\venv-mcp\\Scripts\\python.exe",
+      "args": ["C:\\AI\\scihub\\Sci-Hub-MCP-Server\\sci_hub_server.py"],
+      "env": {"PYTHONUTF8": "1"},
+      "mode": "shared", "stateless": true, "idle_ttl": 300
+    },
+    "paper-search": {
+      "command": "C:\\AI\\scihub\\venv-papersearch\\Scripts\\paper-search-mcp.exe",
+      "args": [],
+      "env": {"PYTHONUTF8": "1", "PAPER_SEARCH_MCP_UNPAYWALL_EMAIL": "owner@example.com"},
+      "mode": "shared", "stateless": true, "idle_ttl": 300
+    },
+    "plaud": {
+      "command": "C:\\Program Files\\nodejs\\npx.cmd",
+      "args": ["-y", "@plaud-ai/mcp@0.3.14"],
+      "mode": "per-session", "stateless": true, "idle_ttl": 300
+    }
+  }
+}

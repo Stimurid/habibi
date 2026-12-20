@@ -1,0 +1,10 @@
+[project]
+name = "user-effort-predictive-planning"
+version = "0.1.0"
+description = "Experimental evidence-bounded productive-action planner"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.unittest]
+start-directory = "tests"
+

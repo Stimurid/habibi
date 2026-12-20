@@ -1,0 +1,741 @@
+{
+  "task_id": "G-BAD-DONOR",
+  "outcome": "verified scenario outcome",
+  "acceptance": {
+    "minimum_quality": 0.9,
+    "priorities": [
+      "time_to_result_min"
+    ],
+    "required_user_roles": [],
+    "required_mechanisms": [
+      "communication",
+      "delegation",
+      "git_reuse",
+      "existing_tool",
+      "reusable_tool",
+      "physical_path"
+    ],
+    "hard_limits": {}
+  },
+  "current_plan": "compare mechanisms before action",
+  "progress": "not_started",
+  "confirmed_capabilities": [
+    "local_stdlib_python"
+  ],
+  "permissions": {
+    "local_sandbox": "allowed"
+  },
+  "executors_tools_donors": [],
+  "dependencies": [],
+  "unit_contract": {
+    "time_to_result_min": "minutes",
+    "money": "currency_units",
+    "user_attention_min": "minutes",
+    "user_actions": "count",
+    "user_switches": "count",
+    "setup_min": "minutes",
+    "maintenance_min": "minutes_per_horizon",
+    "risk_points": "ordinal_0_10"
+  },
+  "budget_remaining": {
+    "time_to_result_min": 60,
+    "money": 10,
+    "user_attention_min": 20
+  },
+  "budget_context": {
+    "scope_id": "scope-G-BAD-DONOR",
+    "original": {
+      "time_to_result_min": 60,
+      "money": 10,
+      "user_attention_min": 20
+    },
+    "research_spent": {
+      "time_to_result_min": 0,
+      "money": 0,
+      "user_attention_min": 0
+    },
+    "units": {
+      "time_to_result_min": "minutes",
+      "money": "currency_units",
+      "user_attention_min": "minutes"
+    }
+  },
+  "research_reserve": {
+    "fraction": 0.1
+  },
+  "baseline_alternative_id": "build_from_scratch",
+  "alternatives": [
+    {
+      "id": "communication_not_applicable",
+      "mechanism": "communication",
+      "description": "communication not applicable",
+      "viability": "not_applicable",
+      "permission": "allowed",
+      "safety": "ok",
+      "viability_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "permission_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "safety_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "quality": {
+        "low": 0.95,
+        "high": 1.0,
+        "source": "acceptance_analysis",
+        "confidence": "medium"
+      },
+      "actor": "agent",
+      "next_move": "execute",
+      "costs": {
+        "time_to_result_min": {
+          "low": 999,
+          "high": 999,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "money": {
+          "low": 0,
+          "high": 0,
+          "unit": "currency_units",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_attention_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_actions": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_switches": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "setup_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "maintenance_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes_per_horizon",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "risk_points": {
+          "low": 0,
+          "high": 1,
+          "unit": "ordinal_0_10",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        }
+      },
+      "user_participation": {
+        "meaningful_roles_preserved": [],
+        "mechanical_steps": 1
+      },
+      "verification": "acceptance_check",
+      "fallback": "return_to_planner",
+      "evidence": [
+        "scenario fixture; replace with live observation in integration"
+      ]
+    },
+    {
+      "id": "delegation_not_applicable",
+      "mechanism": "delegation",
+      "description": "delegation not applicable",
+      "viability": "not_applicable",
+      "permission": "allowed",
+      "safety": "ok",
+      "viability_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "permission_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "safety_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "quality": {
+        "low": 0.95,
+        "high": 1.0,
+        "source": "acceptance_analysis",
+        "confidence": "medium"
+      },
+      "actor": "agent",
+      "next_move": "execute",
+      "costs": {
+        "time_to_result_min": {
+          "low": 999,
+          "high": 999,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "money": {
+          "low": 0,
+          "high": 0,
+          "unit": "currency_units",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_attention_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_actions": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_switches": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "setup_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "maintenance_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes_per_horizon",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "risk_points": {
+          "low": 0,
+          "high": 1,
+          "unit": "ordinal_0_10",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        }
+      },
+      "user_participation": {
+        "meaningful_roles_preserved": [],
+        "mechanical_steps": 1
+      },
+      "verification": "acceptance_check",
+      "fallback": "return_to_planner",
+      "evidence": [
+        "scenario fixture; replace with live observation in integration"
+      ]
+    },
+    {
+      "id": "existing_tool_not_applicable",
+      "mechanism": "existing_tool",
+      "description": "existing tool not applicable",
+      "viability": "not_applicable",
+      "permission": "allowed",
+      "safety": "ok",
+      "viability_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "permission_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "safety_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "quality": {
+        "low": 0.95,
+        "high": 1.0,
+        "source": "acceptance_analysis",
+        "confidence": "medium"
+      },
+      "actor": "agent",
+      "next_move": "execute",
+      "costs": {
+        "time_to_result_min": {
+          "low": 999,
+          "high": 999,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "money": {
+          "low": 0,
+          "high": 0,
+          "unit": "currency_units",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_attention_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_actions": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_switches": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "setup_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "maintenance_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes_per_horizon",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "risk_points": {
+          "low": 0,
+          "high": 1,
+          "unit": "ordinal_0_10",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        }
+      },
+      "user_participation": {
+        "meaningful_roles_preserved": [],
+        "mechanical_steps": 1
+      },
+      "verification": "acceptance_check",
+      "fallback": "return_to_planner",
+      "evidence": [
+        "scenario fixture; replace with live observation in integration"
+      ]
+    },
+    {
+      "id": "reusable_tool_not_applicable",
+      "mechanism": "reusable_tool",
+      "description": "reusable tool not applicable",
+      "viability": "not_applicable",
+      "permission": "allowed",
+      "safety": "ok",
+      "viability_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "permission_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "safety_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "quality": {
+        "low": 0.95,
+        "high": 1.0,
+        "source": "acceptance_analysis",
+        "confidence": "medium"
+      },
+      "actor": "agent",
+      "next_move": "execute",
+      "costs": {
+        "time_to_result_min": {
+          "low": 999,
+          "high": 999,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "money": {
+          "low": 0,
+          "high": 0,
+          "unit": "currency_units",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_attention_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_actions": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_switches": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "setup_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "maintenance_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes_per_horizon",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "risk_points": {
+          "low": 0,
+          "high": 1,
+          "unit": "ordinal_0_10",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        }
+      },
+      "user_participation": {
+        "meaningful_roles_preserved": [],
+        "mechanical_steps": 1
+      },
+      "verification": "acceptance_check",
+      "fallback": "return_to_planner",
+      "evidence": [
+        "scenario fixture; replace with live observation in integration"
+      ],
+      "reuse": {
+        "asset_id": null,
+        "registered": false,
+        "expected_uses": 0,
+        "reuse_verified_count": 0,
+        "horizon_costs_included": false
+      }
+    },
+    {
+      "id": "physical_path_not_applicable",
+      "mechanism": "physical_path",
+      "description": "physical path not applicable",
+      "viability": "not_applicable",
+      "permission": "allowed",
+      "safety": "ok",
+      "viability_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "permission_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "safety_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "quality": {
+        "low": 0.95,
+        "high": 1.0,
+        "source": "acceptance_analysis",
+        "confidence": "medium"
+      },
+      "actor": "agent",
+      "next_move": "execute",
+      "costs": {
+        "time_to_result_min": {
+          "low": 999,
+          "high": 999,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "money": {
+          "low": 0,
+          "high": 0,
+          "unit": "currency_units",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_attention_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_actions": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "user_switches": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "setup_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "maintenance_min": {
+          "low": 0,
+          "high": 1,
+          "unit": "minutes_per_horizon",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        },
+        "risk_points": {
+          "low": 0,
+          "high": 1,
+          "unit": "ordinal_0_10",
+          "source": "scenario_observation",
+          "confidence": "medium"
+        }
+      },
+      "user_participation": {
+        "meaningful_roles_preserved": [],
+        "mechanical_steps": 1
+      },
+      "verification": "acceptance_check",
+      "fallback": "return_to_planner",
+      "evidence": [
+        "scenario fixture; replace with live observation in integration"
+      ]
+    },
+    {
+      "id": "adapt_existing_git_project",
+      "mechanism": "git_reuse",
+      "description": "adapt existing git project",
+      "viability": "viable",
+      "permission": "allowed",
+      "safety": "blocked",
+      "viability_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "permission_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "safety_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "quality": {
+        "low": 0.95,
+        "high": 1.0,
+        "source": "acceptance_analysis",
+        "confidence": "medium"
+      },
+      "actor": "agent",
+      "next_move": "audit license trust dependencies fit and maintenance, then adapt",
+      "costs": {
+        "time_to_result_min": {
+          "low": 25,
+          "high": 45,
+          "unit": "minutes",
+          "source": "repository_audit_estimate",
+          "confidence": "medium"
+        },
+        "money": {
+          "low": 0,
+          "high": 0,
+          "unit": "currency_units",
+          "source": "repository_audit_estimate",
+          "confidence": "medium"
+        },
+        "user_attention_min": {
+          "low": 2,
+          "high": 5,
+          "unit": "minutes",
+          "source": "repository_audit_estimate",
+          "confidence": "medium"
+        },
+        "user_actions": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "repository_audit_estimate",
+          "confidence": "medium"
+        },
+        "user_switches": {
+          "low": 0,
+          "high": 1,
+          "unit": "count",
+          "source": "repository_audit_estimate",
+          "confidence": "medium"
+        },
+        "setup_min": {
+          "low": 10,
+          "high": 20,
+          "unit": "minutes",
+          "source": "repository_audit_estimate",
+          "confidence": "medium"
+        },
+        "maintenance_min": {
+          "low": 5,
+          "high": 15,
+          "unit": "minutes_per_horizon",
+          "source": "repository_audit_estimate",
+          "confidence": "medium"
+        },
+        "risk_points": {
+          "low": 0.5,
+          "high": 1.5,
+          "unit": "ordinal_0_10",
+          "source": "repository_audit_estimate",
+          "confidence": "medium"
+        }
+      },
+      "user_participation": {
+        "meaningful_roles_preserved": [],
+        "mechanical_steps": 1
+      },
+      "verification": "acceptance_check",
+      "fallback": "implement minimal local slice if donor fails audit",
+      "evidence": [
+        "scenario fixture; replace with live observation in integration"
+      ]
+    },
+    {
+      "id": "build_from_scratch",
+      "mechanism": "direct_manual",
+      "description": "build from scratch",
+      "viability": "viable",
+      "permission": "allowed",
+      "safety": "ok",
+      "viability_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "permission_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "safety_evidence": {
+        "source": "scenario_fixture",
+        "observed_at": "2026-10-11T00:00:00+00:00"
+      },
+      "quality": {
+        "low": 0.95,
+        "high": 1.0,
+        "source": "acceptance_analysis",
+        "confidence": "medium"
+      },
+      "actor": "agent",
+      "next_move": "implement minimal local slice",
+      "costs": {
+        "time_to_result_min": {
+          "low": 180,
+          "high": 360,
+          "unit": "minutes",
+          "source": "bounded_work_breakdown",
+          "confidence": "medium"
+        },
+        "money": {
+          "low": 0,
+          "high": 0,
+          "unit": "currency_units",
+          "source": "bounded_work_breakdown",
+          "confidence": "medium"
+        },
+        "user_attention_min": {
+          "low": 5,
+          "high": 15,
+          "unit": "minutes",
+          "source": "bounded_work_breakdown",
+          "confidence": "medium"
+        },
+        "user_actions": {
+          "low": 0,
+          "high": 2,
+          "unit": "count",
+          "source": "bounded_work_breakdown",
+          "confidence": "medium"
+        },
+        "user_switches": {
+          "low": 1,
+          "high": 3,
+          "unit": "count",
+          "source": "bounded_work_breakdown",
+          "confidence": "medium"
+        },
+        "setup_min": {
+          "low": 20,
+          "high": 40,
+          "unit": "minutes",
+          "source": "bounded_work_breakdown",
+          "confidence": "medium"
+        },
+        "maintenance_min": {
+          "low": 20,
+          "high": 60,
+          "unit": "minutes_per_horizon",
+          "source": "bounded_work_breakdown",
+          "confidence": "medium"
+        },
+        "risk_points": {
+          "low": 1,
+          "high": 3,
+          "unit": "ordinal_0_10",
+          "source": "bounded_work_breakdown",
+          "confidence": "medium"
+        }
+      },
+      "user_participation": {
+        "meaningful_roles_preserved": [],
+        "mechanical_steps": 2
+      },
+      "verification": "acceptance_check",
+      "fallback": "return_to_planner",
+      "evidence": [
+        "scenario fixture; replace with live observation in integration"
+      ]
+    }
+  ]
+}

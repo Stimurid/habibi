@@ -1,0 +1,8 @@
+{
+  "enabled": false,
+  "hook": "before_user_assignment",
+  "ledger_path": "state/decision_log.jsonl",
+  "sandbox_root": "demo_sandbox",
+  "allow_explicit_safe_execution": false
+}
+

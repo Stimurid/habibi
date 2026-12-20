@@ -1,0 +1,18 @@
+{
+  "schema": "AIYE_GITHUB_BRIDGE_CONFIG_v1",
+  "enabled": false,
+  "repository": "OWNER/aorus-ecosystem",
+  "request_label": "aiye-hub-request",
+  "allowed_authors": [
+    "OWNER"
+  ],
+  "enabled_modes": [
+    "audit"
+  ],
+  "repo_aliases": {
+    "aorus": "C:\\projects\\aorus-ecosystem"
+  },
+  "code_approvals": {},
+  "max_new_per_cycle": 2,
+  "max_pending_jobs": 12
+}

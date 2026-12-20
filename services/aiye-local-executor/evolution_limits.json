@@ -1,0 +1,11 @@
+{
+  "schema": "AIYE_HUB_EVOLUTION_LIMITS_v1",
+  "note": "Owner 2026-10-26 HUB-EVOLUTION-BUDGET-001: hard stop on evolution token burn. Empty-output failures of cheap or free models are recorded as routing learning only.",
+  "tokens_per_case_per_day": 1000000,
+  "max_repair_attempts": 2,
+  "empty_output_classes": ["suspect_empty", "no_code_deliverable"],
+  "no_repair_rungs": ["cheap"],
+  "no_repair_free_providers": ["openrouter"],
+  "no_repair_model_suffixes": [":free"],
+  "evolution_jobs_skip_autorepair": true
+}

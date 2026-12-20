@@ -1,0 +1,154 @@
+{
+  "schema": "AIYE_JOB_TOOLS_v1",
+  "about": "MCP servers the hub attaches to job agents (claude, codex, codex2, cursor, opencode family), the same set whichever agent runs the job. Code: job_tools.py. attach=auto: attached when the job text matches 'mention' (drive: drive_tools.wanted); attach=flag: only when the job asks for it (tools=[...]). 'openclaw' takes command/args/env from ~/.openclaw/openclaw.json (one source with OpenClaw); fields here override. env_audit is added in audit jobs. tools_deny is removed in every job (cursor cannot filter tools: there the whole server is attached). modes: job modes that may get the server. type=http servers are not MCP: the agent gets only the usage text (it calls the local URL itself) and the hub attaches them only while 'health' answers. The full list of tools on AORUS (with candidates) is tool_inventory.json.",
+  "servers": {
+    "drive": {
+      "description": "Google Drive: drive_search, drive_get, drive_list_folder, drive_read, drive_download; edit tools in code jobs",
+      "command": "{python}",
+      "args": [
+        "{services}/drive-fetch/drive_mcp.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      },
+      "env_audit": {
+        "DRIVE_MCP_READONLY": "1"
+      },
+      "attach": "auto",
+      "access": "read; write in code jobs",
+      "modes": [
+        "audit",
+        "code"
+      ]
+    },
+    "proteus": {
+      "description": "Proteus shared memory, read only: proteus_resolve (entity by alias with its claims), proteus_mount, proteus_route, proteus_list_candidates",
+      "openclaw": "proteus",
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      },
+      "attach": "auto",
+      "mention": "\\bproteus\\b|протеус|world resolve|\\bentity\\.[a-z_]+\\.[a-z0-9_.]+",
+      "access": "read",
+      "tools_deny": [
+        "proteus_candidate_write"
+      ],
+      "modes": [
+        "audit",
+        "code"
+      ]
+    },
+    "paper-search": {
+      "description": "scientific papers: search_papers, search_arxiv/pubmed/semantic/crossref/openalex/..., read_*_paper, download_* (into the working directory)",
+      "openclaw": "paper-search",
+      "attach": "auto",
+      "mention": "\\barxiv\\b|\\bpubmed\\b|semantic scholar|google scholar|\\bdoi\\b|\\b10\\.\\d{4,9}/\\S+|научн\\w*\\s+стат|scientific (?:paper|article)s?",
+      "access": "read",
+      "modes": [
+        "audit",
+        "code"
+      ]
+    },
+    "scihub": {
+      "description": "Sci-Hub: search_scihub_by_doi/title/keyword, get_paper_metadata, download_scihub_pdf",
+      "openclaw": "scihub",
+      "attach": "auto",
+      "mention": "sci-?hub|сайхаб",
+      "access": "read",
+      "modes": [
+        "audit",
+        "code"
+      ]
+    },
+    "indago": {
+      "description": "Indago search organ: indago_status, indago_plan, indago_hunt (long web hunt, minutes), indago_fulltext, curiosity tools",
+      "openclaw": "indago-port",
+      "attach": "flag",
+      "access": "read; hunts write their own run records",
+      "tool_timeout_sec": 650,
+      "modes": [
+        "audit",
+        "code"
+      ]
+    },
+    "transcribe": {
+      "description": "local Whisper transcription: transcribe_health, transcribe_submit, transcribe_run (GPU, one at a time), transcribe_status, transcribe_list, transcribe_preview",
+      "openclaw": "transcribe",
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      },
+      "attach": "flag",
+      "access": "write (creates transcription jobs)",
+      "tool_timeout_sec": 7200,
+      "modes": [
+        "audit",
+        "code"
+      ]
+    },
+    "embeddings": {
+      "type": "http",
+      "description": "local text embeddings through Ollama (bge-m3, 1024 dims, multilingual; qwen3-embedding:0.6b); no GPU queue, small models",
+      "usage": "POST http://127.0.0.1:11434/api/embed with JSON {\"model\": \"bge-m3\", \"input\": [\"text 1\", \"text 2\"]} -> {\"embeddings\": [[...], ...]}; batch up to ~64 short texts per call",
+      "health": "http://127.0.0.1:11434/api/tags",
+      "attach": "auto",
+      "mention": "embedding|эмбеддинг|векториз|semantic similarity|семантическ\\w* близост",
+      "access": "read",
+      "modes": [
+        "audit",
+        "code"
+      ]
+    },
+    "local-mm": {
+      "type": "cli",
+      "description": "NOT FOR DIALOG (2-4B models, 8k context; an image/audio model without --image/--audio is refused; for dialog use the resident Qwen4 at http://127.0.0.1:8089/v1 model qwen4-35b-a3b). Local GPU models on AORUS, one call each (load ~3 s, nothing stays resident): image -> text (OCR of Russian scans/screenshots, invoice fields) with qwen3-vl-2b (best) or internvl3-2b; speech/audio or image -> text with qwen25-omni-3b (Russian ok); text -> text/JSON extraction with granite-40-h-tiny. Free and private; answers GPU_BUSY when another model holds the GPU, then use your own model instead",
+      "usage": "\"{python}\" \"{services}/aiye-local-executor/local_mm.py\" --model qwen3-vl-2b --image <file> --prompt \"<what to read/return>\"   (--audio <wav/mp3> with qwen25-omni-3b; text only with granite-40-h-tiny; --list shows models; stdout = the answer; one call at a time, keep prompts specific, check digits it reads)",
+      "files": [
+        "C:\\AI\\llm\\models\\gguf-cand\\qwen3-vl-2b\\Qwen3-VL-2B-Instruct-Q8_0.gguf",
+        "C:\\AI\\llm\\models\\gguf-cand\\qwen3-vl-2b\\mmproj-Qwen3-VL-2B-Instruct-Q8_0.gguf",
+        "C:\\AI\\llm\\models\\gguf-cand\\qwen25-omni-3b\\Qwen2.5-Omni-3B-Q8_0.gguf",
+        "C:\\AI\\llm\\models\\gguf-cand\\granite-40-h-tiny\\granite-4.0-h-tiny-Q4_K_M.gguf"
+      ],
+      "attach": "auto",
+      "mention": "\\bocr\\b|распозна\\w*|скан\\w*|скриншот\\w*|screenshot|картинк\\w*|изображени\\w*|фото\\w*|\\.(?:png|jpe?g|webp)\\b|голосов\\w* (?:сообщ|запис)|аудио\\w*|\\.(?:wav|mp3|ogg|m4a)\\b|local[- ]?mm",
+      "access": "read (runs a local model on the files you give it)",
+      "modes": [
+        "audit",
+        "code"
+      ]
+    },
+    "local-torch": {
+      "type": "cli",
+      "description": "more local GPU models on AORUS through torch, one call each (load 10-40 s, nothing stays resident; only when the job asks for tools=[\"local-torch\"]): florence2-large image -> OCR/captions (digits and Latin good, Cyrillic words with letter errors; local-mm qwen3-vl-2b reads Russian better); pplx-embed-v2-late-06b query <-> documents relevance scores; pleias-rag-1b answers a question from the sources you give it, citing them (slow, ~50 s); gemma3n-e2b image or Russian speech -> text (needs ~11 GB free VRAM, local-mm qwen25-omni-3b does the same faster). Ten research text LMs (jamba2-3b, falcon-h1-3b, mamba-2.8b, olmoe-1b-7b, ouro-2.6b, pythia-2.8b, gemma2-2b, qwen3.5-2b-base, rwkv7-g1-2.9b, zamba2-2.7b) run at 2-22 tok/s against 150-190 tok/s for granite-40-h-tiny in local-mm: use them only for comparisons. Answers GPU_BUSY when free VRAM is short; then use your own model",
+      "usage": "\"{python}\" \"{services}/aiye-local-executor/local_torch.py\" --model florence2-large --image <file> [--task \"<MORE_DETAILED_CAPTION>\"] | --model pplx-embed-v2-late-06b --prompt \"<query>\" --doc \"<text>\" --doc @<file> (prints JSON scores and ranking) | --model pleias-rag-1b --prompt \"<question>\" --doc \"<source>\" ... | --model gemma3n-e2b --image/--audio <file> --prompt \"...\" | --model <research LM> --prompt \"...\" --max-tokens N; --list shows models, sizes and speeds; stdout = the answer; one GPU call at a time (shared lock with local-mm)",
+      "files": [
+        "C:\\projects\\aorus-ecosystem-live\\services\\aiye-local-executor\\local_torch.py",
+        "C:\\AI\\llm\\venv-torch-cand\\Scripts\\python.exe"
+      ],
+      "attach": "flag",
+      "access": "read (runs a local model on the files and text you give it)",
+      "modes": [
+        "audit",
+        "code"
+      ]
+    },
+    "local-jev": {
+      "type": "cli",
+      "description": "typed decisions from a local Jev-compatible model on AORUS CPU (no GPU, one call each, ~12 s cold / a few s warm; only when the job asks for tools=[\"local-jev\"]): answers a CHOICE among options you describe (probabilities + confidence) and NOUL yes/no questions (probability that a condition holds) about a short text (max ~512 tokens), without generating text. Model ettin-1b-int8 reads English and Russian; low confidence means unsure: ask a stronger model then. Use it as a cheap gate/router/classifier before costly steps, not for long documents or free-form answers",
+      "usage": "\"{python}\" \"{services}/aiye-local-executor/local_jev.py\" --state \"<text>\" --question \"<which team?>\" --choice billing=\"payments, refunds\" --choice technical=\"outages\" --noul \"<condition that is true or false>\"  |  --request req.json (wire form {\"state\":..., \"questions\":{...}} with choice/noul/score questions); --model b is English only and 10x faster; --list; stdout = JSON answers (read confidence, below ~0.5 treat as unsure)",
+      "files": [
+        "C:\\AI\\llm\\cand-trial-jev\\jibril\\target\\release\\jevhome.exe",
+        "C:\\AI\\llm\\cand-trial-jev\\jibril\\models\\jevhome-ettin-1b-int8\\model.onnx",
+        "C:\\AI\\llm\\cand-trial-jev\\venv\\Lib\\site-packages\\onnxruntime\\capi\\onnxruntime.dll"
+      ],
+      "attach": "flag",
+      "access": "read (runs a local model on the text you give it)",
+      "modes": [
+        "audit",
+        "code"
+      ]
+    }
+  }
+}

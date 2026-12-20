@@ -1,0 +1,9 @@
+{
+  "schema": "AIYE_PIPELINE_DEFAULTS_v0.1",
+  "note": "The hub's own fallback test commands, used only when a project declares none in .aiye/pipeline.json. argv comes from THIS file, never from the repository under test. First matching rule with stop:true ends the search. Detection looks at files in the worktree.",
+  "rules": [
+    {"name": "cargo-test", "all_files": ["Cargo.toml"], "argv": ["cargo", "test", "--locked"], "timeout": 1500, "stop": true},
+    {"name": "npm-test", "all_files": ["package.json"], "argv": ["npm", "test", "--silent"], "timeout": 900, "stop": true},
+    {"name": "python-unittest", "any_files": ["tests"], "all_files": [], "argv": ["python", "-m", "unittest", "discover", "-s", "tests"], "timeout": 900, "stop": true}
+  ]
+}

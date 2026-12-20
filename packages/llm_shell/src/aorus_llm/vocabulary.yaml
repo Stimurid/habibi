@@ -1,0 +1,37 @@
+# Общий словарь оболочки (A.4, 2026-11-21): одни и те же имена провайдеров, ролей и окон лимитов
+# для aorus_llm, хаба (executor/dashboard) и документов. Источник правды по ИМЕНАМ; цифры лимитов остаются в budget.WINDOWS,
+# роли и ступени - в services/aiye-local-executor/models.json. Тест tests/test_vocabulary.py сверяет словарь с ними.
+providers:
+  claude:          {title: "Claude (Team)",              kind: subscription}
+  codex:           {title: "Codex",                      kind: subscription}
+  codex2:          {title: "Кодекс 2 (Plus)",            kind: subscription}
+  cursor:          {title: "Cursor Pro+",                kind: subscription}
+  cursor_auto:     {title: "Cursor · Auto/Composer",     kind: subscription}
+  opencode:        {title: "OpenCode MiniMax",           kind: subscription}
+  opencode_kimi:   {title: "OpenCode Kimi",              kind: subscription}
+  openrouter:      {title: "OpenRouter free (тир 4)",    kind: free}
+  rdc:             {title: "RDC · Remote Desktop Commander (вызовы)", kind: connector}
+  anthropic_api:   {title: "Anthropic API",              kind: gated}
+  tyumgu:          {title: "Qwen ТюмГУ",                 kind: gated}
+  mai:             {title: "Qwen МАИ",                   kind: gated}
+  gigachat:        {title: "GigaChat Max",               kind: gated}
+  gigachat_ultra:  {title: "GigaChat Ultra",             kind: gated}
+  ollama:          {title: "Ollama (локальная)",         kind: local}
+# panel/historic spellings that map to a provider id above
+aliases:
+  qwen_mai: mai
+  kimi: opencode_kimi
+roles:
+  implement: "реализация ограниченного юнита кода"
+  fix:       "правка по замечаниям или упавшим тестам"
+  review:    "независимая проверка чужой работы"
+  analyze:   "разбор, исследование, сводка"
+  plan:      "декомпозиция и планирование"
+  doc:       "документация"
+  classify:  "классификация и извлечение"
+# window id = length in minutes (the key of budget.WINDOWS[...]["windows"])
+windows:
+  300:   {id: 5h,    title: "5 часов"}
+  1440:  {id: day,   title: "сутки"}
+  10080: {id: week,  title: "неделя"}
+  43200: {id: month, title: "месяц"}

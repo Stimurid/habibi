@@ -1,0 +1,75 @@
+{
+  "aorustim": {
+    "transport": "local",
+    "os": "windows",
+    "roots": [
+      "C:\\projects",
+      "C:\\AI\\llm\\logs",
+      "D:\\AI",
+      "C:\\Users\\<user>\\.openclaw\\hestia-body\\PROJECTA_STATE"
+    ],
+    "run": {
+      "services": "Get-Service tailscale,sshd | Format-Table -Auto | Out-String",
+      "disk": "Get-PSDrive -PSProvider FileSystem | Select Name,@{n='FreeGB';e={[int]($_.Free/1GB)}} | Out-String",
+      "dc_remote_procs": "(Get-CimInstance Win32_Process | ? { $_.CommandLine -match 'desktop-commander' -and $_.CommandLine -match ' remote' } | Measure-Object).Count"
+    }
+  },
+  "aorus-agent": {
+    "transport": "agent",
+    "os": "windows",
+    "roots": [
+      "C:\\projects",
+      "C:\\AI\\llm\\logs"
+    ],
+    "run": {
+      "services": "",
+      "disk": ""
+    }
+  },
+  "lenovo": {
+    "transport": "ssh",
+    "target": "lenovo",
+    "os": "windows",
+    "roots": [
+      "C:\\projects",
+      "C:\\AI",
+      "C:\\Users\\Owner\\Downloads\\Downloads"
+    ],
+    "run": {
+      "telegram_downloads": "Get-ChildItem -LiteralPath 'C:\\Users\\Owner\\Downloads\\Downloads' -File | Sort LastWriteTime -Desc | Select -First 60 | % { '{0} | {1} | {2}' -f $_.Name,$_.Length,$_.LastWriteTime.ToString('s') }",
+      "disk": "Get-PSDrive -PSProvider FileSystem | Select Name,@{n='FreeGB';e={[int]($_.Free/1GB)}} | Out-String",
+      "top_mem": "Get-Process | Sort WS -Desc | Select -First 8 Name,@{n='MB';e={[int]($_.WS/1MB)}} | Out-String"
+    }
+  },
+  "server1": {
+    "transport": "ssh",
+    "target": "server1",
+    "os": "linux",
+    "roots": [
+      "/var/log",
+      "/opt"
+    ],
+    "run": {
+      "disk": "df -h",
+      "failed_units": "systemctl --failed --no-legend",
+      "tailscale": "tailscale status | head -20",
+      "uptime": "uptime"
+    }
+  },
+  "linux-box": {
+    "transport": "ssh",
+    "target": "user@192.0.2.11",
+    "os": "linux",
+    "roots": [
+      "/var/log"
+    ],
+    "run": {
+      "disk": "df -h",
+      "uptime": "uptime",
+      "failed_units": "systemctl --failed --no-legend --plain; echo failed_count=$(systemctl --failed --no-legend | wc -l)",
+      "srv_mount": "mountpoint /srv; cat /var/lib/srv-guard/status 2>/dev/null || echo srv-guard-status-missing",
+      "srv_guard": "echo timer=$(systemctl is-active srv-mount-guard.timer) last_result=$(systemctl show srv-mount-guard.service -p Result --value)"
+    },
+    "label": "Минт"
+  }
+}

@@ -1,0 +1,167 @@
+{
+  "schema": "AIYE_EXEC_ROUTING_RULES_v0.1",
+  "note": "Used only when a job is submitted with agent=auto. First rule whose 'when' matches wins; its candidates are tried in order and the first provider not marked failing in provider-readiness.json is chosen. 2026-10-13: opencode/MiniMax-M3 (Plus plan, ~1% used, no extra cost) leads code_default and default - the owner asked for it; budget pressure still reorders. claude is placed late on purpose: it runs on the Team OAuth plan and competes with the owner's interactive Claude Code quota.",
+  "rules": [
+    {"name": "code_review", "when": {"kind": "code-review"},
+     "pick": [{"agent": "cursor", "model": "claude-opus-5-5-high"},
+              {"agent": "codex", "model": ""},
+              {"agent": "codex2", "model": ""},
+              {"agent": "opencode", "model": "minimax/MiniMax-M3"},
+              {"agent": "claude", "model": ""}]},
+    {"name": "code_fast", "when": {"kind": "code", "fast_path": true},
+     "pick": [{"agent": "cursor", "model": "composer-2.5"},
+              {"agent": "cursor", "model": "auto"},
+              {"agent": "opencode", "model": "minimax/MiniMax-M3"},
+              {"agent": "openrouter", "model": "openrouter/nvidia/nemotron-3.5-lightning:free"},
+              {"agent": "codex", "model": ""}]},
+    {"name": "code_default", "when": {"kind": "code"},
+     "pick": [{"agent": "cursor", "model": "composer-2.5"},
+              {"agent": "cursor", "model": "auto"},
+              {"agent": "opencode", "model": "minimax/MiniMax-M3"},
+              {"agent": "codex", "model": ""},
+              {"agent": "codex2", "model": ""},
+              {"agent": "gemini", "model": "gemini-3.5-flash-lite"},
+              {"agent": "claude", "model": ""}]},
+    {"name": "reasoning_long_context", "when": {"kind": "reasoning", "long_context": true},
+     "pick": [{"agent": "cursor", "model": "claude-opus-5-5-high"},
+              {"agent": "claude", "model": ""}]},
+    {"name": "reasoning_default", "when": {"kind": "reasoning"},
+     "pick": [{"agent": "cursor", "model": "claude-opus-5-thinking-high"},
+              {"agent": "anthropic", "model": "anthropic/claude-sonnet-5-5"},
+              {"agent": "opencode", "model": "minimax/MiniMax-M3"},
+              {"agent": "tyumgu", "model": "tyumgu/qwen3.8-27b-w4a16-awq"},
+              {"agent": "local", "model": "local/qwen4-35b-a3b"},
+              {"agent": "gemini", "model": "gemini-3.5-flash-lite"},
+              {"agent": "claude", "model": ""}]},
+    {"name": "structured_output", "when": {"structured": true},
+     "pick": [{"agent": "cursor", "model": "gpt-5.6-sol-high"},
+              {"agent": "codex", "model": ""}]},
+    {"name": "classification_or_extraction", "when": {"kind_any": ["classification", "extraction"]},
+     "pick": [{"agent": "openrouter", "model": "openrouter/nvidia/nemotron-3.5-lightning:free"},
+              {"agent": "tyumgu", "model": "tyumgu/qwen3.8-27b-w4a16-awq"},
+              {"agent": "mai", "model": "mai/qwen3.8-flash-next"},
+              {"agent": "local", "model": "local/qwen4-35b-a3b"},
+              {"agent": "opencode", "model": "minimax/MiniMax-M3"},
+              {"agent": "gemini", "model": "gemini-3.5-flash-lite"},
+              {"agent": "cursor", "model": "auto"},
+              {"agent": "codex", "model": ""}]}
+  ],
+  "sampling": {
+    "_why": "owner 2026-10-13/18: a model that is never given work never gets a profile. Every Nth eligible auto-routed job goes to the model below if its gate is open and it is usable; never for sensitive, long_context or structured jobs. `every` accepts a fractional value (the count is sampled when floor(count/every) > floor((count-1)/every)) so two providers can share a period (tyumgu every 3.5 and openrouter every 3.5 land on counts 4, 7, 11, 14, ...). max_prompt_chars 3000 stays because the CLI preamble already eats most of the 32k window.",
+    "opencode": {"every": 1, "max_prompt_chars": 100000, "skip_top": true, "only_if_slot_free": true,
+                 "_why": "HUB-SUBQ-001 (2026-12-14): SubQ Savant 1.4 (Subquadratic, preview) through the opencode CLI free listing opencode/subq-savant-1.4-free. Trial jx-8b40caf9a9b7: 37 s, exit 0, correct read-only answer. Sampled share only, answer-style kinds (no code authoring: the model is not in the coding ceiling and independent tests show it is the slowest of its class). Free window of the vendor ended 2026-12-13 and the OpenCode listing has no published end date or cap: a failure or a 429 is the signal, the real work is handed over by autorepair. Free route is not zero-retention (requests kept, vendor says up to 60 days, no training): sensitive jobs never reach sampling. Owner 2026-12-14 (later): the window may close any moment, so load it fully: every=1 = every eligible non-top job goes here by default (skip_top drops analyze/plan/extra_high/premium), and only_if_slot_free sends the job down the ordinary rule when its opencode slots are full. Remove this entry when the free listing disappears.",
+                 "kinds": ["reasoning", "code-review", "extraction", "classification", "unknown"],
+                 "model": "opencode/subq-savant-1.4-free"},
+    "anthropic": {"model": "anthropic/claude-sonnet-5-5", "every": 3, "kinds": ["reasoning", "code-review", "unknown"]},
+    "tyumgu": {"model": "tyumgu/qwen3.8-27b-w4a16-awq", "every": 3.5, "max_prompt_chars": 3000,
+               "kinds": ["classification", "extraction", "reasoning", "code", "unknown"]},
+    "openrouter": {"every": 3.5, "max_prompt_chars": 3000,
+                   "kinds": ["classification", "extraction", "reasoning", "code", "unknown"],
+                   "model_by_kind": {
+                     "code": "openrouter/nvidia/nemotron-3.5-lightning:free",
+                     "reasoning": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                     "unknown": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+                     "classification": "openrouter/nvidia/nemotron-3.5-lightning:free",
+                     "extraction": "openrouter/nvidia/nemotron-3.5-lightning:free"
+                   }},
+    "gemini": {"every": 3, "max_prompt_chars": 20000,
+               "_why": "owner 2026-12-09: Gemini CLI (free AI Studio key, flash-lite) sat idle with a zero counter because it was explicit-agent-only. Now sampled every 3rd eligible job like the other free providers (tiny/small repo edits only, never sensitive/long_context/structured); the real work of a failed sample is handed over by the autorepair path. flash is not used: it returns 503 on the free tier.",
+               "kinds": ["classification", "extraction", "reasoning", "code", "code-review", "unknown"],
+               "model": "gemini-3.5-flash-lite"},
+    "gemini_web": {"every": 6, "max_prompt_chars": 20000, "skip_top": true, "only_if_slot_free": true,
+                   "_why": "Owner 2026-12-14: Gemini WEB chat (gemini.google.com, owner Google account) through HYDRA tools/chat_dom, a free route with no paid fallback. Answer-only text (direct.py: no repo, edits, sensitive, structured, tools; prompt <= 30000 chars). Sampled every 6th eligible job, never a top-tier one, and only while its single slot is free. reachability.py marks it NOT READY while the chat_dom endpoint (127.0.0.1:47313) does not answer, so sampling cannot reach it before the endpoint is started and logged in. A usage limit, captcha, tripwire, kill switch or missing login ends the job with a HUMAN: line; nothing retries or bypasses. NOT LIVE-VERIFIED until a live run passes.",
+                   "kinds": ["classification", "extraction", "reasoning", "code-review"],
+                   "model": "gemini-web/gemini"},
+    "mai": {"every": 5, "max_prompt_chars": 8000,
+            "_cadence": "Hub sampling every=N is only a share of auto-routed jobs that already exist. It does not replace the separate Hestia 15-minute scheduler and does not fire when the queue is empty. MAI sampling is answer-only: classification/extraction/reasoning/code-review without a repo, never code/edits/sensitive/structured/actor work.",
+            "kinds": ["classification", "extraction", "reasoning", "code-review"],
+            "model": "mai/qwen3.8-flash-next",
+            "model_by_kind": {
+              "classification": "mai/qwen3.8-flash-next",
+              "extraction": "mai/qwen3.8-flash-next",
+              "reasoning": "mai/qwen3.8-27b",
+              "code-review": "mai/qwen3.8-27b"
+            },
+            "model_by_role": {
+              "classify": "mai/qwen3.8-flash-next",
+              "analyze": "mai/qwen3.8-27b",
+              "review": "mai/qwen3.8-27b"
+            }}
+  },
+  "shares": {
+    "_why": "Target fractions of auto-routed jobs in the last 24 hours. Only order_rules permit share ordering, and only candidates with targets move. AIYE_BALANCE=off restores rule order. tyumgu/openrouter are fed by sampling: their share shows up under the SAMPLE decision, not under ROUTE; the targets still appear here so the dashboard reports a single target line per provider. Owner 2026-10-20: rebalance toward Cursor Auto (unlimited pool) and cut anthropic_api to 0.0 — Console API limit exhausted until 2026-11-01; keep the key so the dashboard still shows the row.",
+    "order_rules": ["code_fast", "classification_or_extraction", "code_default", "default"],
+    "opencode": 0.25, "cursor_auto": 0.25, "claude": 0.15,
+    "codex": 0.10, "codex2": 0.05, "tyumgu": 0.10, "openrouter": 0.10, "gemini": 0.10,
+    "anthropic_api": 0.15
+  },
+  "max_turns_floor": {
+    "_why": "HUB-TURNS-DEFAULT-002 (owner 2026-10-21): jobs jx-ef8417708bc6/jx-ca4bf89fdd3d/jx-e39092050b34 died with 'Reached max turns (8)' because every entry point hardcoded a CLI default of 8 and passed it, overriding the hub's own max_turns default (100). An explicit caller value below `min` on one of these agent/role combinations is too small for real coding/review/planning work and is raised to `min`; the original request is kept on the job as max_turns_requested and explained in advice. Never applies under --experiment, to classification/extraction kinds, or to the answer-only/direct path (those agents are not in this list). AIYE_TURNS_FLOOR=off disables it.",
+    "min": 60,
+    "roles": ["implement", "fix", "review", "analyze", "plan"],
+    "agents": ["claude", "codex", "codex2", "cursor", "tyumgu"]
+  },
+  "tyumgu_queue": {
+    "_why": "owner 2026-10-21 (HUB-TYUMGU-QUEUE-001): the university's queue now runs up to 4 requests in parallel and publishes /queue/stats (queued, running, max_in_flight) so every client can back off politely instead of piling onto a shared machine. max_parallel bounds how many requests tyumgu_proxy.py forwards upstream at once and becomes the default per-agent slot cap (executor.py slot_config); max_queued is the administrator's own rule (queued > 5 means somebody else is working the model) and feeds may_dispatch(); stats_ttl_seconds caches /queue/stats reads. AIYE_TYUMGU_QUEUE=off restores single-request behaviour.",
+    "max_queued": 5,
+    "max_parallel": 3,
+    "stats_ttl_seconds": 10
+  },
+  "tyumgu_miniagent": {
+    "_why": "owner 2026-10-19: TyumGU Qwen 27B is a normal mid model; small well-specified coding units should run it directly through tyumgu_agent.py's compact tool loop instead of the opencode CLI (whose fixed overhead plus the ecology/policy handoff ate most of the 32k window before the task even started). A prompt over max_prompt_chars or naming more than max_files stays on the opencode CLI (OPENCODE_SLIM_CODE_AGENT); AIYE_TYUMGU_MINIAGENT=off reverts every tyumgu code job to it.",
+    "max_prompt_chars": 6000,
+    "max_files": 5
+  },
+  "mai_miniagent": {
+    "_why": "owner 2026-10-26 (HUB-MAI-EXPAND-001): Qwen MAI may carry a SMALL well-specified coding unit through mai_agent.py's compact tool loop (same shape as tyumgu_agent). A prompt over max_prompt_chars, naming more than max_files, or AIYE_MAI_MINIAGENT=off is refused with MAI_DIRECT_ONLY — MAI never falls through to opencode. The institute key is resolved inside mai_agent.py and never enters the child environment.",
+    "max_prompt_chars": 6000,
+    "max_files": 5
+  },
+  "forecast_gate": {
+    "_why": "HUB-FORECAST-GATE-001 (owner 2026-10-22): the hub's own order forecast said p_first_pass 0.059 (0% first-pass in 12 reviewed jobs) for an opencode author, and the order was still dispatched there twice (od-c9f7b2106688, od-464d912bae26); both failed. We buy compute, so we optimise cost per ACCEPTED result, not per attempt. When a coding order's author (agent+model, role) has at least `min_reviewed` reviewed jobs and its measured p_first_pass is below `min_p`, and one of `candidates` below has a strictly better p_first_pass AND a known output price (models.json prices_usd_per_mtok; a candidate with no confirmed price - gpt-5.6-sol today - cannot be ranked and is skipped), the cheapest-per-ACCEPTED-result (rework.quality_cost) qualifying candidate replaces the author - an advice entry `author_upgraded_by_forecast` always explains the numbers. An order whose author names an explicit agent is never changed this way (advice only: the caller's pin is read, never silently moved). Candidates are deliberately the coding floor/ceiling standard rungs, never `composer-2.5` (below Cursor's coding floor). Kill switch `AIYE_FORECAST_GATE=off` restores the plain forecast with no gate.",
+    "min_p": 0.15,
+    "min_reviewed": 8,
+    "candidates": [
+      {"agent": "claude", "model": "sonnet"},
+      {"agent": "codex", "model": "gpt-5.6-sol"},
+      {"agent": "opencode", "model": "minimax/MiniMax-M3"}
+    ]
+  },
+  "default": [{"agent": "opencode", "model": "minimax/MiniMax-M3"},
+              {"agent": "cursor", "model": "auto"},
+              {"agent": "anthropic", "model": "anthropic/claude-sonnet-5-5"},
+              {"agent": "codex", "model": ""},
+              {"agent": "codex2", "model": ""},
+              {"agent": "claude", "model": ""}],
+  "reserves": {
+    "_why": "HUB-5H-GUARD-001 (owner 2026-10-22): one global reserve burnt Claude's 5-hour Team window to 100% and blocked the owner and the orchestrator. Per-window reserves are data; AIYE_RESERVE_MODE=global restores today's single 7% cutoff; AIYE_RESERVE_TOP still overrides every window in an emergency. Claude 5h keeps 30% so the hub stops starting new Claude work at 70%; weekly is 10%; Codex accounts and everyone else stay at 5% (owner 2026-11-28: 5% is the hard floor, nothing is spent below 95% used).",
+    "mode_default": "per_window",
+    "claude": {"300": 0.30, "10080": 0.10},
+    "codex": {"*": 0.05},
+    "codex2": {"*": 0.05},
+    "default": 0.05
+  },
+  "top_gate": {
+    "_why": "HUB-TOPGATE-001/002 (owner 2026-10-20): evidence signals top_gate.assess() uses to say whether a job deserves the top model rung, plus the top_gate.rate_cap() share limit. Data here so the owner can retune without a code change. AIYE_TOP_GATE=advice (default) only RECORDS this on spec.top_gate (not nested under spec.routing, which is None for an explicitly-named non-pinned agent - see test_executor.py's routing-is-None contract) and never changes routing; AIYE_TOP_GATE=enforce additionally lets the rate cap refuse a job (TOP_GATE_CAP_REACHED), overridable only by owner_approved.",
+    "role_kind_signals": ["plan", "analyze", "review", "architecture"],
+    "risk_keywords": [
+      "credential", "credentials", "password", "secret", "secrets", "api key", "api_key", "token",
+      "service account", "service_account", "acl", "access control list", "permission", "permissions",
+      "installer", "publisher", "code signing", "firewall", "network boundary", "network policy",
+      "irreversible", "delete", "deletion", "migrate", "migration", "drop table", "rm -rf",
+      "money", "payment", "billing", "invoice"
+    ],
+    "prompt_chars_threshold": 12000,
+    "max_named_files": 8,
+    "why_top_min_chars": 20,
+    "max_share": 0.10
+  },
+  "order_size": {
+    "_why": "HUB-ORDER-AUTOSPLIT-001: classify an ORDER before one author window is spent. Each signal is independent; oversized when a hard threshold fires or at least min_signals fire. Tune here, not in code. Standalone jobs still default AIYE_AUTO_PLAN=off; orders default on unless the same env/file switch is off.",
+    "signals": {"prompt_chars": 4000, "scenarios": 8, "goal_chars": 1500},
+    "unit_size_signal": ["medium", "large", "xlarge"],
+    "_owner_20261209": "Size by WORK, not text: the soft signals and long prompts are hints only (min_signals 99, no text hard limits); an order goes to the planner at intake only on a hard unit_size or the caller's explicit auto_plan_if_oversized. Real size is caught while running by salvage (snapshot + plan of the rest). Over 30 days 0 of 387 costly orders were text-big.",
+    "hard": {"prompt_chars": 1000000000, "scenarios": 1000000, "unit_sizes": ["xlarge"]},
+    "min_signals": 99
+  }
+}

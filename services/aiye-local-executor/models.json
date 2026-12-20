@@ -1,0 +1,172 @@
+{
+  "schema": "AIYE_EXEC_MODEL_TIERS_v0.2",
+  "note": "Model ladder per CLI, cheapest to most expensive BY MARKET TOKEN PRICE (owner 2026-10-11: limits are roughly recalculated from token prices). Prices were collected 2026-10-11 from aggregators and launch posts, not from vendor pricing pages, and sources disagree in places (see price notes): re-verify before relying on a number, the ORDER is what the ladder uses. Plan limits are not metered per API price for every CLI; measured tokens per job are recorded per model in the budget ledger (`aorus-llm budget model-stats`). Empty string = the CLI's own default. Resolution: explicit model > explicit model_tier > rule model (auto) > tier from kind > CLI default. NOTE: '-fast' variants are a SPEED tier and cost MORE (cursor composer-2.5-fast is 6x composer-2.5), so they are not on the ladder.",
+  "tiers": {
+    "claude": {"cheap": "haiku", "standard": "sonnet", "premium": "opus"},
+    "codex": {"cheap": "gpt-6-luna", "standard": "gpt-5.6-sol", "premium": "gpt-6-sol", "extra": "gpt-6-sol"},
+    "codex2": {"cheap": "gpt-6-luna", "standard": "gpt-5.6-sol", "premium": "gpt-6-sol", "extra": "gpt-6-sol"},
+    "cursor": {"cheap": "composer-2.5", "standard": "claude-sonnet-5-thinking-high", "premium": "claude-opus-5-5-high"},
+    "opencode": {"cheap": "minimax/MiniMax-M3.1-Flash", "standard": "minimax/MiniMax-M3", "premium": "minimax/MiniMax-M3"},
+    "gemini": {"cheap": "gemini-3.5-flash-lite", "standard": "gemini-3.5-flash-lite", "premium": "gemini-3.5-flash-lite"},
+    "kimi": {"cheap": "kimi-code/k3", "standard": "kimi-code/kimi-for-coding", "premium": "kimi-code/kimi-for-coding"},
+    "tyumgu": {"cheap": "tyumgu/qwen3.8-27b-w4a16-awq", "standard": "tyumgu/qwen3.8-27b-w4a16-awq", "premium": "tyumgu/qwen3.8-27b-w4a16-awq"},
+    "mai": {"cheap": "mai/qwen3.8-flash-next", "standard": "mai/qwen3.8-27b", "premium": "mai/qwen3.8-27b"},
+    "local": {"cheap": "local/qwen4-35b-a3b", "standard": "local/qwen4-35b-a3b", "premium": "local/qwen4-35b-a3b"},
+    "gemini_web": {"cheap": "gemini-web/gemini", "standard": "gemini-web/gemini", "premium": "gemini-web/gemini"},
+    "anthropic": {"cheap": "anthropic/claude-sonnet-5-5", "standard": "anthropic/claude-sonnet-5-5", "premium": "anthropic/claude-sonnet-5-5"},
+    "openrouter": {"cheap": "openrouter/nvidia/nemotron-3.5-lightning:free", "standard": "openrouter/nvidia/nemotron-3.5-super-vl:free", "premium": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"},
+    "agy": {"cheap": "hydrogen-low", "standard": "hydrogen-medium", "premium": "hydrogen-medium"}
+  },
+  "time_limits": {
+    "_note": "Owner 2026-12-02. floor_seconds: a job of this agent and mode never gets a shorter wall-clock limit than this (a caller's smaller number is raised; max_seconds_requested keeps what was asked). Measured on 1401 MiniMax jobs: code at 900 s = 25% ok / 53% timeout, 50% ok at 1-2 h. idle_seconds: kill a job that wrote NOTHING to its logs for this long (a hung connection) instead of waiting out the wall clock; 0/absent = off. Kill switches AIYE_TIME_FLOORS=off, AIYE_IDLE_KILL=off.",
+    "floor_seconds": {"opencode": {"code": 10800}},
+    "idle_seconds": {"opencode": 600}
+  },
+  "catalog_fallbacks": {
+    "_note": "provider_catalog.py: when a tier model is dead (absent from the daily /v1/models snapshot, or rejected as unknown), the first LIVE entry here replaces it WITHIN THE SAME PROVIDER; with none live the best other chat model is picked by size. A new model is never put on a rung automatically: edit the tiers above.",
+    "mai": {"premium": ["mai/qwen3.8-27b", "mai/DeepSeek-V4-Flash", "mai/deepseek-v4.1-flash", "mai/qwen3.8-flash-next"],
+            "standard": ["mai/qwen3.8-27b", "mai/qwen3.8-flash-next", "mai/DeepSeek-V4-Flash", "mai/deepseek-v4.1-flash"],
+            "cheap": ["mai/qwen3.8-flash-next", "mai/deepseek-v4.1-flash", "mai/qwen3.8-27b"]},
+    "tyumgu": {"premium": ["tyumgu/qwen3.8-27b-w4a16-awq", "tyumgu/qwen3.6-27b-awq"],
+               "standard": ["tyumgu/qwen3.8-27b-w4a16-awq", "tyumgu/qwen3.6-27b-awq"],
+               "cheap": ["tyumgu/qwen3.8-27b-w4a16-awq", "tyumgu/qwen3.6-27b-awq"]}
+  },
+  "coding_ceiling": {
+    "codex": {"tier": "standard", "models": ["gpt-6-luna", "gpt-5.6-sol"], "why": "Owner limits Codex coding to gpt-5.6-sol; Sol 6 and Astra are reserved for review and analysis."},
+    "codex2": {"tier": "standard", "models": ["gpt-6-luna", "gpt-5.6-sol"], "why": "The second Codex account has the same coding ceiling."},
+    "claude": {"tier": "standard", "models": ["haiku", "sonnet", "claude-sonnet-5-5", "claude-opus-5", "claude-opus-4-7"], "why": "Sonnet and explicitly identified older Opus models may code; ambiguous opus is treated as top."},
+    "cursor": {"tier": "standard", "models": ["auto", "composer-2.5", "claude-sonnet-5-thinking-high"], "why": "The Cursor Auto pool, Composer and Sonnet may code; Opus 5.5 is reserved for review and analysis."},
+    "opencode": {"tier": "premium", "models": ["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3", "local/qwen4-35b-a3b"], "why": "Current MiniMax ladder has no owner-designated top model. local/qwen4-35b-a3b = llama.cpp on AORUS (owner 2026-11-24 trial); explicit model only, never auto-routed."},
+    "gemini_web": {"tier": "cheap", "models": [], "why": "Gemini web chat (owner 2026-12-14): answer-only text through chat_dom, never an author of code or edits."},
+    "gemini": {"tier": "premium", "models": ["gemini-3.5-flash-lite", "gemini-3.5-flash"], "why": "Gemini CLI on the free AI Studio key (owner 2026-12-08): sampled every 3rd eligible job and a late candidate of the code/reasoning/classification rules since owner 2026-12-09 (before that: explicit agent only). flash-lite is the one that answers reliably on the free tier; flash often returns 503 (high demand). No paid fallback."},
+    "kimi": {"tier": "premium", "models": ["kimi-code/k3", "kimi-code/kimi-for-coding"], "why": "Kimi Code subscription (Kimi Pro): K2.8 Preview is the default coding model, k3 the secondary; no owner-designated top model."},
+    "tyumgu": {"tier": "premium", "models": ["tyumgu/qwen3.8-27b-w4a16-awq"], "why": "Current TyumGU model is under the coding ceiling."},
+    "mai": {"tier": "premium", "models": ["mai/qwen3.8-flash-next", "mai/qwen3.8-27b"], "why": "Code authoring on MAI is a sampled experiment; the DeepSeek models are explicit-model or fallback only. Qwen3.5-122B-A10B and qwen3.6-35b-a3b left the proxy before 2026-11-24."},
+    "local": {"tier": "premium", "models": ["local/qwen4-35b-a3b"], "why": "Local llama.cpp provider: one model, two 64k slots after owner benchmark 2026-12-16; what it may be given is set by routing_rules sampling and the corridor notes, not here."},
+    "anthropic": {"tier": "premium", "models": ["anthropic/claude-sonnet-5-5"], "why": "The API exposes only the permitted Sonnet model."},
+    "openrouter": {"tier": "premium", "models": ["openrouter/nvidia/nemotron-3.5-lightning:free", "openrouter/nvidia/nemotron-3.5-super-vl:free", "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"], "why": "Current free models are under the owner-designated top boundary."},
+    "agy": {"tier": "standard", "models": ["hydrogen-low", "hydrogen-medium"], "why": "Owner 2026-12-19: Antigravity CLI подписка — только Hydrogen Low/Medium, иначе сожрёт квоту и отвалится. Neon/Carbon/Helium и High/XHigh запрещены. Slug'и мапятся в агентские метки 'Gemini Hydrogen (Low)/(Medium)' в agy_run.MODEL_ALIAS."}
+  },
+  "coding_floor": {
+    "claude": {"below": ["haiku"], "raise_to": "sonnet", "raise_to_tier": "standard",
+               "why": "Owner 2026-10-21 (HUB-CODING-FLOOR-001): coding on anything below Sonnet 5.5 is forbidden; Haiku with an 8-turn budget failed critical fixes."},
+    "codex": {"below": ["gpt-6-luna"], "raise_to": "gpt-5.6-sol", "raise_to_tier": "standard",
+              "why": "Same floor as Claude: gpt-6-luna is too weak for real coding work, so it shares its tier with the coding ceiling."},
+    "codex2": {"below": ["gpt-6-luna"], "raise_to": "gpt-5.6-sol", "raise_to_tier": "standard",
+               "why": "The second Codex account has the same coding floor."},
+    "cursor": {"below": ["composer-2.5"], "raise_to": "auto",
+               "why": "Composer 2.5 is below the floor; the Cursor Auto pool (or a named rung at/above it) must run coding instead."}
+  },
+  "top_models": {
+    "codex": {"models": ["gpt-6-sol"], "why": "Owner reserves Sol 6 for review, analysis and planning; Astra removed 2026-10-23 (limit burn)."},
+    "codex2": {"models": ["gpt-6-sol"], "why": "The second Codex account follows the same top-model rule."},
+    "claude": {"models": ["opus", "claude-opus-5-5"], "why": "Opus 5.5 is top; unresolved CLI alias opus is conservatively top."},
+    "cursor": {"models": ["claude-opus-5-5-high"], "why": "Cursor Opus 5.5 is reserved for review, analysis and planning."}
+  },
+  "cli_min_versions": {
+    "claude": {
+      "claude-opus-5-5": "2.1.280"
+    }
+  },
+  "prices_usd_per_mtok": {
+    "kimi": {},
+    "gemini": {},
+    "gemini_web": {"gemini-web/gemini": {"in": 0.0, "out": 0.0, "confidence": "free web chat on the owner's Google account, not billed; NOT LIVE-VERIFIED yet"}},
+    "claude": {
+      "haiku (claude-haiku-4-5)": {"in": 1.0, "out": 5.0, "confidence": "aggregators agree"},
+      "sonnet (claude-sonnet-5)": {"in": 2.0, "out": 10.0, "confidence": "aggregators mostly agree; one calculator shows $3/$15 from 2026-09-01"},
+      "claude-sonnet-5-5": {"in": 2.0, "out": 10.0, "confidence": "Anthropic official claude.com/pricing and platform.claude.com/docs/en/models/opus-5-5/overview checked 2026-11-06"},
+      "opus (claude-opus-5)": {"in": 5.0, "out": 25.0, "confidence": "aggregators agree; two trackers list Opus 5.5 at $4/$20"},
+      "claude-opus-5-5": {"in": 4.0, "out": 20.0, "confidence": "Anthropic official claude.com/pricing and platform.claude.com/docs/en/models/opus-5-5/overview checked 2026-11-06; exact Claude API ID"}
+    },
+    "codex": {
+      "gpt-6-luna": {"in": 0.10, "out": 0.50, "confidence": "one aggregator"},
+      "gpt-6-sol": {"in": 2.0, "out": 10.0, "confidence": "UNCONFIRMED: sources conflict; gpt-6.1-sol is $2/$10 per OpenAI launch post but is rejected by Codex on a ChatGPT account"},
+      "gpt-5.6-sol": {"in": null, "out": null, "confidence": "price unknown; CLI default in config.toml"}
+    },
+    "tyumgu": {
+      "tyumgu/qwen3.8-27b-w4a16-awq": {"in": 0.0, "out": 0.0, "confidence": "shared university vLLM: no price, no published quota; answered PONG in 2.2 s and accepted tool calls on 2026-10-13"}
+    },
+    "mai": {
+      "mai/qwen3.8-flash-next": {"in": 0.0, "out": 0.0, "confidence": "institute LiteLLM proxy: not billed to us; /model/info accounting 3/3 on 2026-10-24"},
+      "mai/qwen3.8-27b": {"in": 0.0, "out": 0.0, "confidence": "institute LiteLLM proxy: not billed to us; /model/info accounting 1/1 on 2026-10-24"},
+      "mai/Qwen3.5-122B-A10B": {"in": 0.0, "out": 0.0, "confidence": "institute LiteLLM proxy: not billed to us; /model/info accounting 1/1 on 2026-10-24"},
+      "mai/qwen3.6-35b-a3b": {"in": 0.0, "out": 0.0, "confidence": "institute LiteLLM proxy: not billed to us; /model/info accounting 3/3; explicit model only"},
+      "mai/DeepSeek-V4-Flash": {"in": 0.0, "out": 0.0, "confidence": "institute LiteLLM proxy: not billed to us; /model/info accounting 3/5; explicit model only, very long inputs"}
+    },
+    "local": {
+      "local/qwen4-35b-a3b": {"in": 0.25, "out": 1.00, "confidence": "NOMINAL, not billed (llama.cpp on AORUS, marginal cost 0): a strength POSITION owner 2026-11-24, mid level just below minimax/MiniMax-M3 (1.20)"}
+    },
+    "anthropic": {
+      "anthropic/claude-sonnet-5-5": {"in": 2.0, "out": 10.0, "confidence": "read live from platform.claude.com/docs/en/about-claude/pricing 2026-10-14 (cache write 5m 2.50, 1h 4.00, cache hit 0.10); 1M input context, 128k max output (GET /v1/models)"}
+    },
+    "openrouter": {
+      "openrouter/nvidia/nemotron-3.5-lightning:free": {"in": 0.0, "out": 0.0, "confidence": "catalogue price 0 on 2026-12-03 (openrouter_free_refresh.py replaced particle-ai/particle-1:free); ctx 1000000; direct API smoke PONG 2026-12-03"},
+      "openrouter/nvidia/nemotron-3.5-super-vl:free": {"in": 0.0, "out": 0.0, "confidence": "catalogue price 0 on 2026-11-24 (replaced nvidia/nemotron-3-super-120b-a12b, its successor); ctx 1000000; direct API smoke PONG 11 s, opencode PONG 18 s 2026-11-24"},
+      "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free": {"in": 0.0, "out": 0.0, "confidence": "catalogue price 0 on 2026-10-13; NOT yet run through the hub"}
+    },
+    "codex2": {
+      "gpt-6-luna": {"in": 0.10, "out": 0.50, "confidence": "one aggregator"},
+      "gpt-6-sol": {"in": 2.0, "out": 10.0, "confidence": "UNCONFIRMED: sources conflict; gpt-6.1-sol is $2/$10 per OpenAI launch post but is rejected by Codex on a ChatGPT account"},
+      "gpt-5.6-sol": {"in": null, "out": null, "confidence": "price unknown; CLI default in config.toml"}
+    },
+    "cursor": {
+      "composer-2.5": {"in": 0.50, "out": 2.50, "confidence": "several trackers; first-party pool included in Pro"},
+      "composer-2.5-fast": {"in": 3.0, "out": 15.0, "confidence": "several trackers; speed tier, not cheaper"},
+      "claude-sonnet-5-thinking-high": {"in": 2.0, "out": 10.0, "confidence": "Sonnet 5 rate; thinking tokens bill as output; draws the third-party API allowance"},
+      "claude-opus-5-5-high": {"in": 4.0, "out": 20.0, "confidence": "Opus 5.5 rate reported by two trackers; draws the third-party API allowance"}
+    },
+    "opencode": {
+      "minimax/MiniMax-M2.7": {"in": 0.30, "out": 1.20, "confidence": "HISTORICAL: this model no longer exists in `opencode models` (owner 2026-10-21, HUB-MODEL-GONE-001); price row kept for old job records only, do not route to it"},
+      "minimax/MiniMax-M2.7-highspeed": {"in": 0.60, "out": 2.40, "confidence": "aggregators agree; speed tier, 2x price"},
+      "minimax/MiniMax-M3": {"in": 0.30, "out": 1.20, "confidence": "CONFLICT: $0.23/$0.96 on OpenRouter, $0.30/$1.20 as a launch promotion, list $0.60/$2.40"},
+      "local/qwen4-35b-a3b": {"in": 0.25, "out": 1.00, "confidence": "NOMINAL, not billed (llama.cpp on AORUS, marginal cost 0): a strength POSITION owner 2026-11-24, mid level just below minimax/MiniMax-M3 (1.20); measured 2026-11-23/24: easy code 0.97, hard code 0.72, 100K-token agent sessions stable, 7000-line files without a pointer fail"},
+      "opencode/subq-savant-1.4-free": {"in": 0.0, "out": 0.0, "confidence": "OpenCode free listing, price 0 on 2026-12-14 (list price after preview 0.10/0.50, vendor free window ended 2026-12-13, OpenCode end date unpublished); ctx 4194304; hub smoke jx-8b40caf9a9b7 37 s OK; sampled non-code kinds only"},
+      "minimax/MiniMax-M3.1-Flash": {"in": 0.15, "out": 0.60, "confidence": "opencode models --verbose (models.dev catalog) 2026-10-26: 0.15/0.60, cache read 0.015; 1M context; served by api.minimaxi.chat/v1 (GET /v1/models, chat PONG 2026-10-26)"}
+    },
+    "agy": {
+      "hydrogen-low": {"in": null, "out": null, "confidence": "Antigravity subscription quota, no public per-token price (owner 2026-12-19)"},
+      "hydrogen-medium": {"in": null, "out": null, "confidence": "Antigravity subscription quota, no public per-token price (owner 2026-12-19)"}
+    }
+  },
+  "plan_limit_facts": {
+    "cursor": "Pro bundles roughly $20 of API usage for third-party models plus a first-party pool (Composer, Grok); reported by aggregators, plan details unverified",
+    "opencode": "MiniMax token plans are quota'd in REQUESTS per 5 hours (reported: Starter 1500 / Plus 4500 / Max 15000 for M2.7); the owner's plan tier is not known",
+    "openrouter": "FREE models only, 20 requests/minute and 50/day while fewer than 10 credits were ever bought (1000/day from 10), per the OpenRouter limits page read 2026-10-13; the model lineup of free ids changes often: re-check the catalogue; model quality NOT evaluated yet",
+    "codex2": "second ChatGPT account (Plus): small limits, weekly window from its own session logs; which gpt-6 models the Plus plan includes is NOT verified",
+    "codex": "weekly window, exact used_percent from session logs (self_serve_business_prolite)",
+    "claude": "Team plan: 5h + weekly windows shared with interactive use; sizes unknown"
+  },
+  "roles": {
+    "implement": {"tier": "cheap", "escalate_over_chars": 12000, "escalate_to": "standard",
+                  "why": "A well-specified unit of code is cheaper on a smaller model; escalate when the spec/context is large."},
+    "fix": {"tier": "cheap", "why": "Narrow repairs after a review need little context."},
+    "review": {"tier": "premium", "why": "Review and validation need the whole picture (cross-file consistency, long specs); that is what bigger-context, pricier models hold better."},
+    "analyze": {"tier": "premium", "why": "Archaeology / architecture analysis needs breadth and long context."},
+    "plan": {"tier": "premium", "why": "Planning and decomposition need the whole picture."},
+    "doc": {"tier": "premium", "why": "Document synthesis needs coherent context and is eligible for ChatGPT self-delivery."},
+    "classify": {"tier": "cheap", "why": "Labelling and extraction are cheap work."}
+  },
+  "kind_role": {
+    "code": "implement", "code-review": "review", "reasoning": "analyze",
+    "classification": "classify", "extraction": "classify", "structured": "implement"
+  },
+  "role_inference": {"code_mode": "implement", "audit_mode": "review", "tiny_prompt_chars": 400, "tiny_prompt_tier": "cheap"},
+  "size_buckets": {
+    "tiny": {"lt": 600},
+    "small": {"lt": 2000},
+    "medium": {"lt": 8000},
+    "large": {"lt": 30000},
+    "xlarge": {}
+  },
+  "kind_tier": {
+    "classification": "cheap",
+    "extraction": "cheap",
+    "unknown": "standard",
+    "code": "standard",
+    "structured": "standard",
+    "reasoning": "premium",
+    "code-review": "premium"
+  },
+  "fast_path_steps_down": true
+}

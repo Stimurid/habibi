@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aorus_llm"
+version = "0.1.0"
+description = "Governance shell over LiteLLM for AORUS ecosystem: policy whitelist, Proteus secret:// URIs, run-record provenance v0.4"
+requires-python = ">=3.12"
+license = { text = "proprietary / internal" }
+authors = [{ name = "Timur Shchukin", email = "dc@shchuk.in" }]
+dependencies = [
+    "litellm>=1.52,<2.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-mock>=3.12",
+]
+
+[project.scripts]
+aorus-llm = "aorus_llm.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "live: requires live service (Ollama, OpenClaw Gateway, TyumGU) — not run by default",
+]
+addopts = "-m 'not live'"

@@ -1,0 +1,83 @@
+# until-green.example.yaml
+# B18: author -> hub tests -> if FAIL queue fix from test output -> tests again
+# Becomes the first LoopEngine instance; existing pipeline.spawn_fix behavior unchanged.
+
+schema: AIYE_LOOP_v1
+loop_id: until-green
+name: until-green (B18)
+
+# B18 fires when a code-mode author job fails hub tests.
+# The loop queues a fix job from the test output, re-runs tests,
+# and repeats until tests pass, a round cap is hit, or budget expires.
+branches:
+  - if:
+      trigger:
+        event: author.tests_failed
+        profile: strict
+        gate: normalized_tests_fail
+        instance_key: order_id
+
+    then:
+      trigger:
+        profile: strict
+        gate: normalized_tests_fail
+        instance_key: order_id
+
+      step:
+        adapter: fix_then_review
+        template_ref: authorized_fix_and_independent_review
+
+      check:
+        adapter: hub_tests_gate
+        success: PASS
+
+      feed:
+        evidence: test_output_and_failing_commands
+        properties:
+          state:
+            compatibility: authoritative
+
+      stop:
+        mode: strict
+        max_rounds: 3
+        max_seconds: 3600
+        no_progress_limit: 2
+
+      climb:
+        mode: per_round
+        advance: after_retryable_failure
+
+      escalate:
+        adapter: evidence_brief
+
+# Fallback: if the trigger event is not matched, use defaults
+default_trigger:
+  event: null
+  profile: strict
+  gate: null
+  instance_key: null
+
+default_step:
+  adapter: null
+  template_ref: null
+
+default_check:
+  adapter: hub_tests_gate
+  success: PASS
+
+default_feed:
+  evidence: test_output_and_failing_commands
+  properties: {}
+
+default_stop:
+  mode: strict
+  max_rounds: 3
+  max_seconds: 3600
+  no_progress_limit: 2
+
+default_climb:
+  mode: per_round
+  advance: after_retryable_failure
+
+default_escalate:
+  adapter: evidence_brief

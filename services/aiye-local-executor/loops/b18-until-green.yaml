@@ -1,0 +1,73 @@
+# b18-until-green.yaml
+# B18: author -> hub tests -> if FAIL queue fix from test output -> tests again
+# First LoopEngine instance; mirrors pipeline.spawn_fix behavior exactly.
+# Each run() call = one fix round. Called by executor when a code job fails hub tests.
+# State persisted to state/loops/b18-until-green/state.jsonl (one row per round).
+
+schema: AIYE_LOOP_v1
+loop_id: b18-until-green
+name: until-green (B18)
+
+# B18 fires when a code-mode author or fix job fails hub tests.
+# Trigger is evaluated in executor before calling run(); run() just submits one fix per call.
+# The loop continues across executor calls: each failed fix job triggers another run() call.
+branches:
+  - if:
+      trigger:
+        event: author.tests_failed
+        profile: b18_compat
+        gate: b18_existing_eligibility
+        instance_key: order_id
+
+    then:
+      step:
+        adapter: pipeline.spawn_fix
+
+      check:
+        adapter: hub_tests
+        success: PASS
+
+      feed:
+        evidence: test_output_and_failing_commands
+
+      stop:
+        mode: b18_existing
+        max_rounds: 3  # observational: pipeline.fix_cycles remains authoritative
+        no_progress_limit: 2  # observational
+
+      climb:
+        mode: b18_inherit
+        advance: observe_only
+
+      escalate:
+        adapter: existing_b18_reporting
+
+default_trigger:
+  event: null
+  profile: b18_compat
+  gate: null
+  instance_key: null
+
+default_step:
+  adapter: null
+  template_ref: null
+
+default_check:
+  adapter: hub_tests
+  success: PASS
+
+default_feed:
+  evidence: test_output_and_failing_commands
+  properties: {}
+
+default_stop:
+  mode: b18_existing
+  max_rounds: 3  # observational
+  no_progress_limit: 2  # observational
+
+default_climb:
+  mode: b18_inherit
+  advance: observe_only
+
+default_escalate:
+  adapter: existing_b18_reporting

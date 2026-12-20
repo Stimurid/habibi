@@ -1,0 +1,30 @@
+{
+  "schema": "aiye.branch-manager.repositories/v1",
+  "repositories": [
+    {
+      "name": "projecte",
+      "slug": "OWNER/Projecte",
+      "path": "C:\\projects\\projecte",
+      "default_branch": "main",
+      "policy_mode": "enforce",
+      "canonical_state": "canonical",
+      "required_checks": [
+        "qualify"
+      ],
+      "policy_ready": false,
+      "policy_blocker": "qualify is not triggered for pull requests to main yet"
+    },
+    {
+      "name": "projectd",
+      "slug": "OWNER/projectd",
+      "path": "C:\\projects\\projectd",
+      "default_branch": "main",
+      "policy_mode": "enforce",
+      "canonical_state": "canonical",
+      "required_checks": [
+        "portable"
+      ],
+      "policy_ready": true
+    }
+  ]
+}
