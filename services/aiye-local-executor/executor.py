@@ -32,8 +32,10 @@ sys.path.insert(0, str(SOURCE.parents[2] / "packages" / "llm_shell" / "src"))
 from aorus_llm import budget, collectors  # noqa: E402  (stdlib-only ledger shared with aorus_llm)
 sys.path.insert(0, str(SOURCE.parent))
 import callerinfo  # noqa: E402
+import chiron_model_policy  # noqa: E402
 import diagnose  # noqa: E402
 import drive_tools  # noqa: E402
+import drive_prefetch  # noqa: E402
 import job_tools  # noqa: E402
 import evolution_cycle  # noqa: E402
 import ecology_preflight  # noqa: E402
@@ -43,6 +45,7 @@ import inflight_reserve  # noqa: E402  (the 5% reserve counted with the jobs alr
 import ecology_cold_entry  # noqa: E402
 import semantic_gate  # noqa: E402
 import publication_manifest  # noqa: E402
+import json_cache  # noqa: E402
 import jobstats  # noqa: E402
 import job_attribution  # noqa: E402
 import dashboard  # noqa: E402
@@ -64,6 +67,8 @@ import gemini_run  # noqa: E402  (Gemini CLI wrapper: two keys, exact tokens, st
 import agy_run  # noqa: E402  (Antigravity CLI wrapper: Hydrogen Low/Medium only; owner 2026-12-19)
 import indago_job  # noqa: E402
 import pin  # noqa: E402
+import swarm_lane  # noqa: E402  (swarm orders of ChatGPT go to the free lane; owner 2026-12-26)
+import pacing  # noqa: E402  (paid executors ahead of their weekly window are closed to low-priority orders; owner 2026-12-26)
 import plan  # noqa: E402
 import block  # noqa: E402
 import seshat_archive_guard  # noqa: E402
@@ -102,7 +107,7 @@ LIVE_SOURCE_GUARD_ENV = "AIYE_LIVE_SOURCE_GUARD"   # HUB-LIVE-SOURCE-GUARD-001 k
 SOURCE_MISMATCH_ENV = "AIYE_SOURCE_MISMATCH"
 STALE_BASE_ENV = "AIYE_STALE_BASE"
 STALE_BASE_COMMITS_ENV = "AIYE_STALE_BASE_COMMITS"
-PROVIDERS = ("claude", "cursor", "codex", "codex2", "opencode", "openrouter", "tyumgu", "anthropic", "kimi", "gemini", "mai", "local", "gemini_web", "agy")
+PROVIDERS = ("claude", "cursor", "codex", "codex2", "opencode", "openrouter", "tyumgu", "anthropic", "kimi", "gemini", "mai", "local", "gemini_web", "deepseek_web", "qwen_web", "zai_web", "agy")
 # tyumgu = the university's shared vLLM (Qwen 27B, a mid-tier model; also the production primary of several projects): the opencode CLI with a custom
 # OpenAI-compatible provider, usable ONLY while the owner's gate is open (a closed gate blocks it, see block.GATED_AGENTS); one job at a time.
 TYUMGU_KEY_URI = "secret://llm/tyumgu/queue-token"
@@ -111,7 +116,7 @@ LOCAL_MODEL = "local/qwen4-35b-a3b"
 LOCAL_TEMPERATURE = 0.3
 LOCAL_DEFAULT_SECONDS = 3600
 LOCAL_CODE_FLOOR_SECONDS = 3600      # an explicit shorter limit on a local code job is raised to this
-TYUMGU_BASE_URL = "http://195.19.195.23:8088/v1"
+TYUMGU_BASE_URL = __import__("tyumgu_endpoint").base_url()
 TYUMGU_MODEL = "qwen3.8-27b-w4a16-awq"
 # mai = Moscow Aviation Institute OpenAI-compatible LiteLLM proxy. DIRECT answer-only
 # (classification/extraction/reasoning/code-review) plus a small-code mai_agent.py path
@@ -124,7 +129,9 @@ MAI_CHILD_SECRET_ENV = ("QUINTA_MAI_API_KEY", "MAI_API_KEY", "MAI_TOKEN")
 MAI_MODELS = {
     # Last-resort defaults only (2026-11-24: the proxy dropped Qwen3.5-122B-A10B and qwen3.6-35b-a3b). Live limits come from provider_catalog.model_limits().
     "qwen3.8-flash-next": {"name": "Qwen 3.8 Flash Next", "limit": {"context": 262144, "output": 16384}},
-    "qwen3.8-27b": {"name": "Qwen 3.8 27B", "limit": {"context": 262144, "output": 16384}},
+    # qwen3.8-27b thinks before it answers and the output cap counts the thinking: at 16384 a long review (89 KB inventory, bug-01MAC0J09K, jx-76da19b5dadf)
+    # spent all of it on reasoning, finish=length, 0 visible characters. 32768 leaves room for the answer.
+    "qwen3.8-27b": {"name": "Qwen 3.8 27B", "limit": {"context": 262144, "output": 32768}},
     "DeepSeek-V4-Flash": {"name": "DeepSeek V4 Flash", "limit": {"context": 1048576, "output": 16384}},
 }
 # openrouter = "tier 4" (owner 2026-10-13): the opencode CLI on OpenRouter FREE models only (hard rule below), for second/third-level
@@ -158,6 +165,16 @@ TERMINAL = {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED", "INTERRUPTED"}
 DEPENDENCY_SETTLE_GRACE_SECONDS = 900
 MAX_SECONDS = 14400                # default ceiling for existing jobs
 MAX_LONG_MINIMAX_SECONDS = 21600   # explicitly requested, scoped MiniMax code jobs only
+# owner 2026-12-22 (audit H4/K13): the default wall-clock limit when the caller gave none was 900 s and cut the owner's long
+# jobs without his command. It is an hour now; the ceiling above and the per-model floors in models.json are unchanged.
+DEFAULT_MAX_SECONDS = 3600
+# K12 (owner 2026-12-22, 'zero waste: never discard work, always repair on top'): the reasons that mean
+# "the job failed, but its edits are real and must survive as a snapshot on the job's own branch".
+SCOPE_VIOLATION_PREFIXES = ("PATH_SCOPE_VIOLATION", "FIX_SCOPE_VIOLATION", "LOOP_SCOPE_VIOLATION")
+# A dependency verdict that is NOT a green result: the predecessor failed, but it left a snapshot that a
+# follow-up job may continue from. Only a continuation (a code job that starts from that snapshot) is
+# released; a reader still waits for a green predecessor.
+CONTINUABLE = "CONTINUABLE"
 
 
 def long_minimax(spec: dict[str, Any]) -> bool:
@@ -175,7 +192,7 @@ def long_minimax(spec: dict[str, Any]) -> bool:
 # `low_memory_total` so a burst of CLI processes cannot push it over (the RAM, not the GPU, was the 2026-10-11 bottleneck).
 DEFAULT_SLOTS: dict[str, Any] = {
     "total": 6,
-    "per_agent": {"claude": 2, "codex": 4, "codex2": 2, "cursor": 4, "opencode": 3, "openrouter": 2, "tyumgu": 1, "anthropic": 1, "kimi": 2, "gemini": 2, "mai": 2, "local": local_llm.PARALLEL, "gemini_web": 1, "agy": 1},
+    "per_agent": {"claude": 2, "codex": 4, "codex2": 2, "cursor": 4, "opencode": 3, "openrouter": 2, "tyumgu": 1, "anthropic": 1, "kimi": 2, "gemini": 2, "mai": 2, "local": local_llm.PARALLEL, "gemini_web": 1, "deepseek_web": 1, "qwen_web": 1, "zai_web": 1, "agy": 1},
     "reserved_for_children": 2,   # top-level jobs may hold at most total-reserved, so a parent waiting on a child can't starve it
     "min_free_gb": 1.0,           # available physical RAM below this -> pool shrinks
     "min_commit_free_gb": 4.0,    # remaining commit (RAM + pagefile) below this -> pool shrinks
@@ -225,9 +242,7 @@ def json_write(path: Path, data: dict[str, Any]) -> None:
 def json_read(path: Path) -> dict[str, Any]:
     # utf-8-sig: callers on Windows PowerShell 5.1 write JSON with a BOM (Out-File/Set-Content -Encoding UTF8); a BOM must not
     # break an intake (2026-10-12: aiye-exec submit died on a BOM-prefixed acceptance-criteria file, no job id, raw traceback)
-    data = path.read_bytes()
-    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
-    return json.loads(data.decode(encoding))
+    return json_cache.read(path)   # parsed again only when the file changed; every caller gets its own copy
 
 def json_read_safe(path: Path, default: Any = None) -> Any:
     """Like json_read, but a missing, unreadable, zero-filled or truncated file yields `default` instead of an exception:
@@ -423,9 +438,10 @@ def budget_key_of(agent: str, model: str) -> str:
     return agent
 
 
-FREE_ANSWER_AGENTS = frozenset({"openrouter", "tyumgu", "mai", "gemini_web"})
+WEB_CHAT_AGENTS = ("gemini_web", "deepseek_web", "qwen_web", "zai_web")   # free web chats through chat_dom: answer-only, explicit --agent (deepseek/qwen/zai are in no routing rule)
+FREE_ANSWER_AGENTS = frozenset({"openrouter", "tyumgu", "mai", *WEB_CHAT_AGENTS})
 # External institute/university servers: never take a job marked sensitive (prompts leave the machine).
-EXTERNAL_SERVER_AGENTS = frozenset({"tyumgu", "mai", "gemini_web"})
+EXTERNAL_SERVER_AGENTS = frozenset({"tyumgu", "mai", *WEB_CHAT_AGENTS})
 
 
 def edits_repository(task: dict[str, Any]) -> bool:
@@ -575,7 +591,7 @@ def sample_pick(root: Path | None, task: dict[str, Any], rules: dict[str, Any], 
                 row = agent_load(root).get(agent) or {}
                 if int(row.get("running") or 0) + int(row.get("queued") or 0) >= int(row.get("cap") or 1):
                     continue                            # its slot is closed: the job goes down the ordinary rule instead of waiting here
-        if agent in ("mai", "gemini_web") and not direct.eligible(agent, str(task.get("mode") or "audit"), task,
+        if agent in ("mai", *WEB_CHAT_AGENTS) and not direct.eligible(agent, str(task.get("mode") or "audit"), task,
                                                                  int(task.get("prompt_chars") or 0)):
             continue
         if (agent in FREE_ANSWER_AGENTS and root is not None
@@ -723,18 +739,22 @@ def route(task: dict[str, Any], root: Path | None) -> dict[str, Any]:
     chosen = next((r for r in rules["rules"] if rule_matches(r["when"], task)), None)
     rule_name = chosen["name"] if chosen else "default"
     candidates = chosen["pick"] if chosen else rules["default"]
+    swarm_free = bool(task.get("swarm_lane"))
+    if swarm_free:      # a swarm order of ChatGPT: the rule's picks minus the paid executors plus the configured free ones (swarm_lane.json)
+        candidates = swarm_lane.candidates(root, rule_name, candidates, task)
     blocked = not_ready_providers(root)
-    avoid = set(task.get("avoid") or []) | block.agents(root)          # the owner's block: no new work to a blocked executor
+    avoid = set(task.get("avoid") or []) | blocked_agents_for(root, task)          # the owner's block: no new work to a blocked executor
     missing_models = models_check.missing_ids(root)   # configured but gone from the CLI's own catalogue (HUB-MODEL-GONE-001): that rung is not ready
     usable = [(budget_key_of(c["agent"], c.get("model") or ""), c) for c in candidates
               if c["agent"] in PROVIDERS and c["agent"] not in blocked and c["agent"] not in avoid
-              and not (edits_repository(task) and c["agent"] in FREE_ANSWER_AGENTS)
-              and (c["agent"] not in ("mai", "gemini_web") or direct.eligible(c["agent"], str(task.get("mode") or "audit"), task,
+              and not (edits_repository(task) and c["agent"] in FREE_ANSWER_AGENTS
+                       and not (swarm_free and c["agent"] in swarm_lane.REPO_FREE))
+              and (c["agent"] not in ("mai", *WEB_CHAT_AGENTS) or direct.eligible(c["agent"], str(task.get("mode") or "audit"), task,
                                                                               int(task.get("prompt_chars") or 0)))
               and (not coding_ceiling_enabled() or not is_coding_work(str(task.get("role") or ""), str(task.get("kind") or ""), str(task.get("mode") or ""),
                                                                       bool(task.get("edits_source")))
                    or coding_model_allowed(c["agent"], c.get("model") or json_read(MODEL_TIERS)["tiers"][c["agent"]].get("standard", "")))
-              and not is_model_blocked(root, c["agent"], c.get("model") or "")
+              and not is_model_blocked(root, c["agent"], c.get("model") or "", task)
               and (c.get("model") or "") not in missing_models]
     with contextlib.suppress(Exception):
         collectors.collect_codex()
@@ -747,6 +767,7 @@ def route(task: dict[str, Any], root: Path | None) -> dict[str, Any]:
                 "shares": shares,
                 "skipped_not_ready": sorted(blocked), "avoided": sorted(avoid), "budget": {},
                 "why": f"profile sampling: every {period_text}th eligible job goes to {sampled['agent']} so that its profile gets built (owner's rule)"}
+    usable = kanban.preference(root,task,usable)
     usable, quality = quality_order(root, task, usable)
     if shares["enabled"] and rule_name in rules.get("shares", {}).get("order_rules", []) and task.get("role") != "review":
         demoted = {(row["agent"], row["model"]) for row in quality if row["demoted"]}
@@ -1184,7 +1205,7 @@ def review_route(root: Path, spec: dict[str, Any]) -> dict[str, Any] | None:
     if (spec.get("agent") != "auto" or spec.get("role") != "review" or spec.get("model")
             or spec.get("model_tier") not in (None, "", "premium", "extra") or spec.get("sensitive")):
         return None
-    blocked = not_ready_providers(root) | block.agents(root) | set(spec.get("avoid") or [])
+    blocked = not_ready_providers(root) | blocked_agents_for(root, spec) | set(spec.get("avoid") or [])
     load = agent_load(root, slot_config(root))
     tiers = json_read(MODEL_TIERS)["tiers"]
     choices = []
@@ -1218,7 +1239,7 @@ def review_route(root: Path, spec: dict[str, Any]) -> dict[str, Any] | None:
             exhausted_providers.append(key)
             exhausted_evidence.append([key, assessment.used_fraction])
             continue
-        if agent in blocked or is_model_blocked(root, agent, model):
+        if agent in blocked or is_model_blocked(root, agent, model, spec):
             continue
         slots = load.get(agent, {})
         if slots.get("running", 0) + slots.get("queued", 0) >= slots.get("cap", 1):
@@ -1234,7 +1255,7 @@ def review_route(root: Path, spec: dict[str, Any]) -> dict[str, Any] | None:
                 continue
             for rung in reversed(LADDER):
                 model = tiers.get(agent, {}).get(rung, "")
-                if not model or is_model_blocked(root, agent, model):
+                if not model or is_model_blocked(root, agent, model, spec):
                     continue
                 assessment = budget.assess(budget_key_of(agent, model))
                 if assessment.state == budget.EXHAUSTED:
@@ -1413,7 +1434,7 @@ def advise(clean: dict[str, Any], root: Path | None, max_turns_explicit: bool = 
             "no urgency given: treated as `now` (fast, full price). If the result will wait hours (night, owner away, next step is far), "
             "pass urgency=by_morning or whenever: cheaper rungs and fewer parallel slots, ready by deliver_by. Ask the owner if unsure.",
             urgency="by_morning")
-    if root and model and model in models_check.missing_ids(root):
+    if root and model and agent in models_check.CHECKED_AGENTS and model in models_check.missing_ids(root):
         add("configured_model_missing", "warn",
             f"{agent}/{model} is named in models.json/routing_rules.json but the opencode CLI's own model catalogue no longer offers it "
             "(models_check, HUB-MODEL-GONE-001): this job will very likely fail at once with 'Model not found'. Pick a different model_tier "
@@ -1524,7 +1545,71 @@ def normalize_path_scope(values: Any) -> list[str]:
     return sorted(out)
 
 
+def _validate_prompt_capacity(spec, prompt, agent, host, mode, kind):
+    # PROJECTD sends D21 plus the entire source on stdin. Same bounded envelope as
+    # the full-reading route below. Reject either overflow, never crop evidence.
+    if (agent == "codex" and host == "local" and mode == "audit"
+            and spec.get("agent_locked") is True and spec.get("model") == "gpt-6-sol"
+            and spec.get("ticket") in ("ART-MODE-04", "PROJECTD-LIFECYCLE-BATCH")
+            and kind == "reasoning" and spec.get("drive_tools") is False
+            and not spec.get("tools") and not spec.get("repo") and not spec.get("allow_edits")):
+        if not prompt.strip() or len(prompt) > 270000 or len(prompt.encode("utf-8")) > 420000:
+            raise ValueError("PROJECTD Codex audit: max 270000 chars / 420000 UTF-8 bytes")
+    # Cursor reads a workspace file, never an argv prompt. Bound both encodings.
+    elif (agent == "cursor" and host == "local" and mode == "audit"
+            and spec.get("agent_locked") is True and spec.get("model") == "grok-4.7-medium"
+            and spec.get("ticket") == "ART-MODE-04" and kind in ("reasoning", "extraction")
+            and not spec.get("tools") and not spec.get("repo")):
+        if not prompt.strip() or len(prompt) > 270000 or len(prompt.encode("utf-8")) > 420000:
+            raise ValueError("prompt required; max 270000 chars / 420000 UTF-8 bytes")
+    elif not 1 <= len(prompt.strip()) <= 180000:
+        raise ValueError("prompt required; max 180000 chars")
+
+
 def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool = False) -> dict[str, Any]:
+    """Intake. A swarm order of a ChatGPT client that names a paid executor is first moved to the free lane (swarm_lane.py)."""
+    lane_note = None
+    if not (isinstance(spec, dict) and spec.get("kind") == "organ"):
+        ticket = _ticket_for(spec, str(spec.get("prompt") or ""), None)
+        try:
+            lane_role = resolve_role(spec, str(spec.get("kind") or "unknown").lower(), str(spec.get("mode", "audit")).lower())[0]
+        except Exception:  # noqa: BLE001 - the role is only used to open a paid review; an odd spec is judged by the normal intake below
+            lane_role = ""
+        spec, lane_note = swarm_lane.apply(root, spec, ticket, lane_role)
+    spec, pace_note = pacing.intake(root, spec, internal)       # a named closed executor raises PACED_BY_WEEKLY_FORECAST; auto avoids it
+    try:
+        clean = _validate_core(spec, root, internal=internal)
+    except ValueError as exc:
+        refused = swarm_lane.refusal(exc, lane_note)
+        if refused is not None:
+            raise refused from exc
+        if pace_note and pace_note.get("kind") == "avoided" and str(exc).startswith("HUMAN: no usable provider"):
+            raise ValueError(f"{pacing.CODE}: {exc} | closed by the weekly pace gate: {', '.join(pace_note['providers'])}. "
+                             "Pass urgent=true / urgency=now / escalation_reason to use them, or retry later.") from exc
+        raise
+    if spec.get("urgent"):
+        clean["urgent"] = True
+    if pace_note:
+        clean["pacing"] = {k: v for k, v in pace_note.items() if k != "rows"}
+        hint = pacing.advice(pace_note)
+        if hint:
+            clean.setdefault("advice", []).append(hint)
+    for key in ("swarm_member", "paid_review_open"):
+        if spec.get(key):
+            clean[key] = spec[key]
+    if spec.get("paid_review"):
+        clean["paid_review"] = str(spec["paid_review"])[:300]
+    if lane_note:
+        clean["swarm_lane"] = lane_note
+        if str(spec.get("paid_ok") or "").strip():
+            clean["paid_ok"] = str(spec["paid_ok"])[:300]
+        hint = swarm_lane.advice(lane_note)
+        if hint:
+            clean.setdefault("advice", []).append(hint)
+    return clean
+
+
+def _validate_core(spec: dict[str, Any], root: Path | None = None, *, internal: bool = False) -> dict[str, Any]:
     # HUB-ORGAN-JOBS-001: audio/video to text is an ORGAN job, not a language-model
     # task. A submit that asks for a transcription is rerouted to the organ (or
     # refused when the source is ambiguous) BEFORE any provider is considered.
@@ -1532,6 +1617,12 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
     spec = organ_jobs.apply_intake(spec)
     if str(spec.get("kind") or "").lower() == "organ" or spec.get("organ"):
         return organ_jobs.validate_organ({**spec, "kind": "organ"}, root)
+    # CHIRON-TH0: capture the byte-exact request before aliases, routing, fallbacks, and floors.
+    raw_chiron_model = spec.get("model")
+    chiron_requested_model = raw_chiron_model if isinstance(raw_chiron_model, str) and raw_chiron_model else None
+    chiron_preflight = chiron_model_policy.check(spec, chiron_requested_model, chiron_requested_model)
+    if chiron_preflight.action == "block":
+        raise ValueError(f"CHIRON_MODEL_POLICY: {chiron_preflight.reason}; requested={chiron_preflight.requested!r}. Nothing was queued.")
     agent = str(spec.get("agent", "")).lower()
     if agent in ("local", "opencode") and local_backends.ALIASES.get(str(spec.get("model") or "").strip().lower().removeprefix("local/")):
         spec = {**spec, "model": LOCAL_MODEL}      # the uncensored-build spellings (local_backends.ALIASES) are the resident local model (Qwen4)
@@ -1540,10 +1631,21 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
         # (2026-11-24: ChatGPT/VAZUF jobs, my own duplicates and the corridor runs all shared one llama-server and starved each other).
         agent = "local"
         spec = {**spec, "agent": "local"}
+    # Native hunts occupy a local execution slot. OpenClaw, not the coding-agent
+    # router, selects their model. Respect an explicit agent, avoid list and model.
+    if (agent == AUTO and indago_job.eligible(spec) and not indago_job.is_fulltext(spec)
+            and not spec.get("model") and "local" not in (spec.get("avoid") or [])):
+        agent = "local"
+        spec = {**spec, "agent": agent}
     locked_field = spec.get("agent_locked")
     locked = bool(locked_field) if locked_field is not None else agent != AUTO
     if spec.get("extra_high") not in (None, False, True):
         raise ValueError("extra_high must be a boolean")
+    idle_kill = spec.get("idle_kill")
+    if idle_kill is None:
+        idle_kill = True
+    if not isinstance(idle_kill, bool):
+        raise ValueError("idle_kill must be a boolean")
     kind = str(spec.get("kind") or "unknown").lower()
     if kind not in KINDS:
         raise ValueError("kind must be one of: " + ", ".join(KINDS))
@@ -1572,8 +1674,7 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
             raise ValueError("indago-hunt must run in audit mode")
         indago_job.refuse_remote_host(spec)
     prompt = str(spec.get("prompt") or "")
-    if not 1 <= len(prompt.strip()) <= 180000:
-        raise ValueError("prompt required; max 180000 chars")
+    _validate_prompt_capacity(spec, prompt, agent, host, mode, kind)
     after = str(spec.get("after") or "") or None
     also_after: list[str] = []
     for dep in list(spec.get("also_after") or [])[:8]:
@@ -1633,7 +1734,7 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
                 spec = {**spec, "model": ""}   # a model name belongs to the agent the caller chose, not to the pinned one
                 if over in pin.ENTRY_AGENT:    # pinned on the cheap Auto pool (cursor_auto): the cheap rung, never a named model
                     spec["model_tier"] = "cheap"
-    if root is not None and agent in block.agents(root):
+    if root is not None and agent in blocked_agents_for(root, {**spec, "role": role}):
         raise ValueError(f"BLOCKED_BY_OWNER: {agent} is blocked (stopped on the dashboard because its plan limit is nearly used up, or behind an owner gate that is "
                          f"closed - only the owner opens a gate). Choose another executor or agent=auto. Blocked now: {', '.join(sorted(block.agents(root)))}.")
     if root is not None and agent in reachability.unreachable(root):
@@ -1663,6 +1764,10 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
                              # sampling's skip_top reads these: without them an extra-high or premium review went to a
                              # free sampled model (SubQ, every=1) and validate refused its own route (REVIEW_MODEL_TOO_WEAK)
                              "extra_high": bool(spec.get("extra_high")), "model_tier": spec.get("model_tier") or "",
+                             "swarm_lane": bool((spec.get("swarm_lane") or {}).get("rewritten")) if isinstance(spec.get("swarm_lane"), dict) else False,
+                             "author_agent": ((review_author(root, after, also_after) or {}).get("agent", "")
+                                              if spec.get("swarm_member") and role == "review" else ""),
+                             "paid_review_open": spec.get("paid_review_open"),
                              "avoid": avoid_now}, root)
                 if role == "review" and model_guard_enabled():
                     routing["review_policy"] = {"all_exhausted": False, "exhausted": [], "reason": "top models unavailable"}
@@ -1684,7 +1789,7 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
                      or root is not None and budget.assess(budget_key_of(agent, probe_model)).state == budget.EXHAUSTED)):
                 avoid_now.append(agent)
                 continue
-            if root is not None and agent != "openrouter" and block.model_blocked(root, agent, probe_model, cheap_model_of(agent)):
+            if root is not None and agent != "openrouter" and is_model_blocked(root, agent, probe_model, {**spec, "role": role}):
                 avoid_now.append(agent)
                 continue
             spec = destination_spec
@@ -1742,14 +1847,19 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
     mai_mini_ok = (agent == "mai" and mode == "code"
                    and os.environ.get("AIYE_MAI_MINIAGENT", "on") != "off"
                    and mai_agent.eligible(mai_spec, prompt))
-    if agent == "gemini_web" and not direct.eligible("gemini_web", mode, mai_spec, len(prompt)):
-        raise ValueError("GEMINI_WEB_DIRECT_ONLY: gemini_web takes answer-only classify/analyze/review text (no repo, edits, sensitive or structured flag, "
+    if agent in WEB_CHAT_AGENTS and not direct.eligible(agent, mode, mai_spec, len(prompt)):
+        raise ValueError(f"GEMINI_WEB_DIRECT_ONLY: {agent} takes answer-only classify/analyze/review text (no repo, edits, sensitive or structured flag, "
                          "actor/project target, tools, code kind or a prompt over 30000 chars); the web chat is a governed free route with no paid fallback")
-    if agent == "mai" and not mai_direct_ok and not mai_mini_ok:
-        raise ValueError("MAI_DIRECT_ONLY: mai takes answer-only classify/analyze/review without a repo, edits, "
-                         "sensitive flag, structured flag, actor/project target or an oversized prompt; "
-                         "a small well-specified code unit may use mai_agent.py (routing_rules.json mai_miniagent)")
-    if agent in FREE_ANSWER_AGENTS and edits_repository({**spec, "kind": kind, "mode": mode,
+    # Owner 2026-12-20: MAI is an ordinary worker. What does not fit the direct call or mai_agent.py runs as a full
+    # opencode agent (repository, edits, review of a working copy, project context). Only sensitive work stays off it:
+    # the prompt leaves the machine for a university server.
+    if agent == "mai" and not mai_direct_ok and not mai_mini_ok and spec.get("sensitive"):
+        raise ValueError("MAI_NOT_FOR_SENSITIVE: mai is an external university server; choose a local or subscription agent for sensitive work")
+    # Owner 2026-12-20: TyumGU is an ordinary worker too, like MAI (through the RU-exit proxy, see tyumgu_endpoint.py): code runs in the
+    # existing tyumgu_agent.py mini-agent or the opencode agent over the local adapter (32k window). Sensitive work stays off it.
+    if agent == "tyumgu" and spec.get("sensitive") and edits_repository({**spec, "kind": kind, "mode": mode, "repo": repo_for_edits}):
+        raise ValueError("TYUMGU_NOT_FOR_SENSITIVE: tyumgu is an external university server; choose a local or subscription agent for sensitive work")
+    if agent in FREE_ANSWER_AGENTS and agent not in ("mai", "tyumgu") and edits_repository({**spec, "kind": kind, "mode": mode,
             "repo": repo_for_edits}
             ) and not (routing or {}).get("decision") == "SAMPLE" and not mai_mini_ok:
         raise ValueError(f"ANSWER_ONLY_PROVIDER: {agent} cannot edit a repository; choose another agent or submit answer-only work")
@@ -1768,6 +1878,10 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
             chosen_model, model_source = floor_model, "coding_floor_raise"
             if floor_tier:
                 chosen_tier = floor_tier
+    # Re-check after every model-changing mechanism; direct jobs pass through this same validate path.
+    chiron_effective = chiron_model_policy.check(spec, chiron_requested_model, chosen_model)
+    if chiron_effective.action == "block":
+        raise ValueError(f"CHIRON_MODEL_POLICY: {chiron_effective.reason}; requested={chiron_effective.requested!r}, effective={chiron_effective.effective!r}. Nothing was queued.")
     # Provider safety and owner blocks are intake constraints. Report them before
     # review quality policy so an invalid or blocked model cannot be hidden by a
     # REVIEW_MODEL_TOO_WEAK error.
@@ -1776,7 +1890,7 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
                          f"got '{chosen_model}'. The hub never spends money on OpenRouter.")
     if agent == "anthropic" and chosen_model != ANTHROPIC_MODEL:
         raise ValueError(f"anthropic accepts only {ANTHROPIC_MODEL} (the owner's decision 2026-10-15): got '{chosen_model}'.")
-    if root is not None and block.model_blocked(root, agent, chosen_model, cheap_model_of(agent)):
+    if root is not None and is_model_blocked(root, agent, chosen_model, {**spec, "role": role}):
         raise ValueError(f"BLOCKED_BY_OWNER: the named models of {agent} are blocked ({chosen_model} is one of them). Its open Auto pool is the cheap rung: "
                          f"{cheap_model_of(agent) or 'auto'}; or choose another executor / agent=auto.")
     owner_approved = str(spec.get("owner_approved") or "").strip()[:300] or None
@@ -1784,11 +1898,16 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
             and not coding_model_allowed(agent, chosen_model)):
         allowed = ", ".join(coding_ceiling(agent).get("models", []))
         raise ValueError(f"CODING_CEILING_EXCEEDED: {agent}/{chosen_model or '(CLI default)'} cannot run coding work; allowed models: {allowed}. Only owner_approved='<why>' overrides this ceiling.")
+    review_quality = None
     if model_guard_enabled():
         if role == "review":
             author = review_author(root, after, also_after)
             author_price = price_out(author.get("agent", ""), author.get("model", "")) if author else None
-            if agent in FREE_ANSWER_AGENTS and has_paid_author(root, after, also_after):
+            lane_member = bool(spec.get("swarm_member"))
+            if lane_member:
+                # Swarm lane (owner 2026-12-26): a free reviewer after a paid author is better than no review. It is allowed and labelled.
+                review_quality = swarm_lane.review_quality(agent, has_paid_author(root, after, also_after), swarm_lane.load(root))
+            elif agent in FREE_ANSWER_AGENTS and has_paid_author(root, after, also_after):
                 raise ValueError("REVIEWER_WEAKER_THAN_AUTHOR: a free reviewer may never follow a paid author, even when the author's exact market price is unknown or paid review capacity is exhausted.")
             policy = review_weaker_fallback(agent, chosen_model, author_price,
                                             bool(spec.get("extra_high") or spec.get("model_tier") == "extra"),
@@ -1801,7 +1920,7 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
                                                        set(policy["exhausted_providers"]))
                 routing["review_policy"] = {**routed, **policy}
             reviewer_price = policy["got"]
-            if (author_price is not None and reviewer_price is not None
+            if (not lane_member and author_price is not None and reviewer_price is not None
                     and reviewer_price < author_price
                     and (reviewer_price == 0 and author_price > 0
                          or not (owner_approved or policy["all_exhausted"]))):
@@ -1809,8 +1928,8 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
                           if reviewer_price == 0 else
                           "Pick a reviewer of the same or a higher price, or pass owner_approved='<why>'.")
                 raise ValueError(f"REVIEWER_WEAKER_THAN_AUTHOR: reviewer {agent}/{chosen_model} ${reviewer_price:g}/M output is cheaper than author {author.get('agent')}/{author.get('model')} ${author_price:g}/M output. {remedy}")
-            if (reviewer_price is None or reviewer_price < policy["wanted"]
-                    and not policy["all_exhausted"] and not top_review_model(agent, chosen_model)):
+            if (not lane_member and (reviewer_price is None or reviewer_price < policy["wanted"]
+                    and not policy["all_exhausted"] and not top_review_model(agent, chosen_model))):
                 raise ValueError("REVIEW_MODEL_TOO_WEAK: select a priced premium reviewer; "
                                  "an unknown model cannot establish review strength.")
     if root is not None:
@@ -1822,7 +1941,7 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
     if routing is not None:
         routing["model_tier"], routing["model_source"] = chosen_tier, model_source
     # the local model is slow (one GPU slot, ~25 min for a named-place edit): its default limit is an hour, not 15 minutes
-    max_seconds = int(spec.get("max_seconds") or (LOCAL_DEFAULT_SECONDS if agent == "local" else 900))
+    max_seconds = int(spec.get("max_seconds") or (LOCAL_DEFAULT_SECONDS if agent == "local" else DEFAULT_MAX_SECONDS))
     if agent == "local" and spec.get("mode") == "code" and max_seconds < LOCAL_CODE_FLOOR_SECONDS:
         # watch stats 2026-11-25: 4 of 6 local code jobs with an explicit 600-900 s limit timed out, while successes took 4-45 min
         max_seconds = LOCAL_CODE_FLOOR_SECONDS
@@ -1834,6 +1953,21 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
     ceiling = MAX_LONG_MINIMAX_SECONDS if long_minimax({
         **spec, "agent": agent, "mode": mode, "model": chosen_model, "max_seconds": max_seconds,
     }) else MAX_SECONDS
+    if kind == indago_job.KIND and not indago_job.is_fulltext(spec):
+        # Native hunts own their liveness checks and can be silent for a whole wave.
+        if spec.get("idle_kill") is None:
+            idle_kill = False
+        total = indago_job.hunt_fields(spec).get("max_total")
+        if total and spec.get("max_seconds") and int(spec["max_seconds"]) < total:
+            raise ValueError("indago-hunt max_seconds must cover max_total")
+        if not total:
+            # the caller's own job limit is the hunt's budget; with no numbers at all it is a whole hunt
+            total = int(spec.get("max_seconds") or indago_job.DEFAULT_TOTAL_S)
+            if not 45 <= total <= indago_job.HUNT_LIMITS["max_total"][1]:
+                raise ValueError("indago-hunt max_seconds must be 45..172800")
+            spec = {**spec, "max_total": total}
+        ceiling = indago_job.MAX_WALL_S
+        max_seconds = max(max_seconds, total + indago_job.OVERHEAD_S)
     if not 20 <= max_seconds <= ceiling:
         raise ValueError(f"max_seconds must be 20..{ceiling}")
     if not 1 <= max_turns <= 200:
@@ -1866,6 +2000,8 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
         ecology_preflight.new_repo_path(new_repo)
     if repo:
         repo = str(checked_repo(str(repo)))
+        if not new_repo and project_registry.checkout_identity(repo) is None:
+            project_registry.auto_register_checkout(repo)   # first order from a plain, unregistered project checkout (never raises)
     project = project_registry.checkout_identity(repo) if repo else None
     origin_default = str((project or {}).get("default_ref") or "") if (project or {}).get("origin_default") else ""
     path_scope = normalize_path_scope(spec.get("path_scope"))
@@ -1989,6 +2125,7 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
     experiment = str(spec.get("experiment") or "").strip()[:200] or None
     order_reason, order_reason_note = chat_reason.normalize_reason(spec.get("reason"), spec.get("reason_note"))
     project_target = str(spec.get("project_target") or "").strip()[:120] or None
+    policy_key = str(spec.get("policy_key") or "").strip()[:80] or None
     ref_sha = str(spec.get("ref_sha") or spec.get("expected_ref_sha") or "").strip()[:64] or None
     if origin_default and ref_sha and resolved_sha and ref_sha.lower() != resolved_sha.lower():
         raise ValueError(f"PROJECT_REF_STALE: {resolved_ref} now resolves to {resolved_sha}, not {ref_sha}; inspect current Git evidence before resubmitting. Nothing was queued.")
@@ -2048,6 +2185,7 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
         "order_reason": order_reason, "order_reason_note": order_reason_note, "order_source": chat_reason.source_of(spec),
         "decision_id": str(spec.get("decision_id") or "")[:40] or None,
         "escalation_reason": str(spec.get("escalation_reason") or "")[:300] or None,
+        "review_quality": review_quality,
         "owner_approved": owner_approved,
         "agent_locked": locked,
         "run_tests": bool(spec.get("run_tests")) and bool(repo or new_repo) and mode == "code",
@@ -2066,6 +2204,7 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
         "order_id": str(spec.get("order_id") or "")[:20] or None,
         "step_id": str(spec.get("step_id") or "")[:20] or None,
         "project_target": project_target,
+        "policy_key": policy_key,
         "ref_sha": ref_sha,
         "ref_sha_source": ref_sha_source,
         "authority_pointer": authority_pointer,
@@ -2090,9 +2229,13 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
         "branch_requested_by": str(spec.get("branch_requested_by") or "").strip()[:160] or None,
         "branch_work_id": str(spec.get("branch_work_id") or "").strip()[:20] or None,
         "path_scope": path_scope or None,
+        "idle_kill": idle_kill,
+        # an explicit continuation (executor.py continue): this job starts from the named job's snapshot
+        "continues_from": str(spec.get("continues_from") or "")[:40] or None,
         "order_size_estimate": spec.get("order_size_estimate") if isinstance(spec.get("order_size_estimate"), dict) else None,
     }
     if kind == indago_job.KIND:
+        indago_job.validate_target(spec)
         clean.update(indago_job.hunt_fields(spec))
     clean["base_ref"] = resolved_ref
     clean["base_sha"] = resolved_sha
@@ -2115,6 +2258,8 @@ def validate(spec: dict[str, Any], root: Path | None = None, *, internal: bool =
             raise ValueError(f"LOCAL_MODEL_UNAVAILABLE: {exc}") from exc
     if loop_engine.loops_enabled() and spec.get("loop_scope"):
         clean["loop_scope"] = spec["loop_scope"]
+    if isinstance(spec.get("fix_scope"), list) and spec["fix_scope"]:   # set by pipeline.spawn_fix: automatic fixes stay in the author's paths
+        clean["fix_scope"] = [str(x) for x in spec["fix_scope"][:50]]
         clean["loop_token_budget"] = spec.get("loop_token_budget")
     if surplus_record:
         clean["surplus"] = surplus_record
@@ -2242,7 +2387,7 @@ def spawn_context(root: Path, raw: dict[str, Any], parent_id: str) -> dict[str, 
         raise ValueError(f"AGENTS-SPAWN refused: parent has {max(remaining, 0)}s left")
     out = dict(raw)
     out.update(depth=depth, parent=parent_id, chain=chain, caller=pspec.get("caller") or raw.get("caller"),   # a sub-task belongs to the parent's chat
-               max_seconds=min(int(raw.get("max_seconds") or 900), remaining),
+               max_seconds=min(int(raw.get("max_seconds") or DEFAULT_MAX_SECONDS), remaining),
                avoid=sorted(set(raw.get("avoid") or []) | set(chain)),
                client=f"{pspec['client']}>{parent_id}"[:80])
     if pspec.get("repo"):
@@ -2628,9 +2773,13 @@ def seshat_unreconciled_dispatch(root: Path, jid: str, spec: dict[str, Any]) -> 
             "further paid attempt in this lineage")
 
 
+import hub_kanban as kanban
+
+
 def submit(root: Path, raw: dict[str, Any], internal: bool = False, *,
            external_job_id: str | None = None,
-           external_request_sha256: str | None = None) -> str:
+           external_request_sha256: str | None = None,
+           external_transport: str = "GITHUB_ISSUE") -> str:
     """Enqueue a task; bridge-only deterministic id is reserved before external ACK.
 
     Existing CLI/MCP callers retain randomly allocated job IDs. The external ID
@@ -2671,6 +2820,12 @@ def submit(root: Path, raw: dict[str, Any], internal: bool = False, *,
             raise ValueError("TICKET_REQUIRED: " + ticket_gate.HELP)
     import server_dependency_guard
     plan = server_dependency_guard.check(raw, str(raw.get("prompt") or ""))
+    if (not nested and not external_job_id and not raw.get("fix_for")
+            and (raw.get("order_id") or (raw.get("mode")=="code" and raw.get("agent")==AUTO))):
+        import swarm_native
+        pending_id = swarm_native.chain_submit(root,raw,sys.modules[__name__])
+        if pending_id:
+            return pending_id
     clean = validate(raw, root, internal=internal)
     if plan:
         clean["declared_server_plan"] = plan
@@ -2728,7 +2883,13 @@ def submit(root: Path, raw: dict[str, Any], internal: bool = False, *,
     # SESHAT-only exact-SHA read-only/mutate policy (owner-protected Hub root).
     # Refuse archived refs before any planner/retry can create a job.
     seshat_archive_guard.check_submit(clean, root=root)
-    want_auto_plan = toobig.should_auto_plan(root, raw, clean, nested=nested, internal=internal)
+    plan_request = raw
+    if (kanban.enabled(root) and root.resolve()==DEFAULT_ROOT.resolve()
+            and not (root / "auto_plan.json").exists() and not os.environ.get("AIYE_AUTO_PLAN")
+            and "auto_plan_if_oversized" not in raw and not external_job_id
+            and raw.get("agent") == AUTO and not raw.get("sensitive") and not clean.get("in_place")):
+        plan_request = dict(raw, auto_plan_if_oversized=True)
+    want_auto_plan = toobig.should_auto_plan(root, plan_request, clean, nested=nested, internal=internal)
     size_mode = toobig.mode(root)
     # Auto-handover to the planner beats a hard refuse when the owner asked for it (advice + plan).
     if (size_mode == "refuse" and not nested and not internal and not want_auto_plan
@@ -2767,7 +2928,9 @@ def submit(root: Path, raw: dict[str, Any], internal: bool = False, *,
     jid = external_job_id or ("jx-" + uuid.uuid4().hex[:12])
     if external_job_id:
         clean["external_request_sha256"] = external_request_sha256
-        clean["external_transport"] = "GITHUB_ISSUE"
+        if external_transport not in ("GITHUB_ISSUE", "SWARM"):
+            raise ValueError("unknown transport")
+        clean["external_transport"] = external_transport
     # Approval is authority for exactly one job, so callers cannot provide or
     # copy its proof marker.  Stamp it only after this submit has minted the job
     # id.  A supervisor-restart continuation is the same unit of work and may
@@ -2776,6 +2939,8 @@ def submit(root: Path, raw: dict[str, Any], internal: bool = False, *,
     if clean.get("owner_approved") and (not nested or raw.get("_restart_resume")):
         clean["owner_approved_by_job"] = jid
     prompt_sha256 = hashlib.sha256(clean["prompt"].encode()).hexdigest()
+    if external_job_id and external_transport=="SWARM" and (root/"swarm-live"/jid/"board.json").exists():
+        clean["swarm_call"]=dict(phase="bound")
     if seshat_prepaid_gate_enabled(root):
         # Written INTO spec.json, so the worker that dispatches this job later (possibly in
         # another process, after a restart) can find its launch certificate and dispatch claim.
@@ -2849,6 +3014,7 @@ def submit(root: Path, raw: dict[str, Any], internal: bool = False, *,
                 # This is the last durable write. Neither schedule nor recovery may
                 # treat the job as queued until publication is complete.
                 json_write(path / "published.json", {"job_id": jid})
+                kanban.observe(root,jid,sys.modules.get(__name__))
                 (path / "repo-intake.json").unlink(missing_ok=True)
             return jid
         except BaseException:
@@ -2922,7 +3088,7 @@ def tool_path(agent: str) -> str:
              "kimi": ["kimi.cmd", "kimi"],
              "gemini": ["gemini.cmd", "gemini"],
              "mai": ["opencode.cmd", "opencode"],
-             "gemini_web": ["python.exe", "python"],      # never launched: direct.py runs it through direct_run.py with sys.executable; this only satisfies the lookup
+             "gemini_web": ["python.exe", "python"], "deepseek_web": ["python.exe", "python"], "qwen_web": ["python.exe", "python"], "zai_web": ["python.exe", "python"],      # never launched: direct.py runs it through direct_run.py with sys.executable; this only satisfies the lookup
              "local": ["opencode.cmd", "opencode"],
              "agy": ["agy.exe", "agy"]}[agent]
     for name in names:
@@ -3040,6 +3206,20 @@ def _attached_tools(spec: dict[str, Any] | None) -> list[str]:
     return ["drive"] if spec.get("drive_tools") else []
 
 
+def _runner_info(argv: list[str], host: str, spec: dict[str, Any], launch_spec: dict[str, Any], prompt_path: Path) -> dict[str, Any]:
+    """Which runner this job really uses, recorded BEFORE it starts. `direct_blocked_by` names what turned a job that the SUBMITTED spec
+    would run direct into an agent-CLI run: tools the hub attached at launch (a Drive/`gdrive:` mention in the prompt attaches Drive)."""
+    kind = "direct_run" if len(argv) > 1 and Path(argv[1]).name == "direct_run.py" else "cli"
+    info: dict[str, Any] = {"kind": kind}
+    if kind == "cli" and host == "local" and spec.get("agent") in direct.DIRECT_AGENTS:
+        with contextlib.suppress(Exception):
+            n = len(prompt_path.read_text(encoding="utf-8"))
+            if direct.eligible(spec["agent"], str(spec.get("mode") or "audit"), spec, n) and not direct.eligible(spec["agent"], str(spec.get("mode") or "audit"), launch_spec, n):
+                info["direct_blocked_by"] = [k for k in ("drive_tools", "job_tools", "tools") if launch_spec.get(k) and not spec.get(k)]
+                info["hint"] = "pass drive_tools=false (or tools=[]) if the prompt only quotes Drive ids as data and the model needs no tools"
+    return info
+
+
 def agent_args(agent: str, mode: str, max_turns: int,
                workspace: Path, prompt_file: Path, model: str,
                spec: dict[str, Any] | None = None) -> tuple[list[str], bytes | None]:
@@ -3067,8 +3247,9 @@ def _agent_args(agent: str, mode: str, max_turns: int,
         # SMALL well-specified code unit (routing_rules.json: mai_miniagent): compact tool loop,
         # SecretRef resolved inside mai_agent.py, never opencode, never ecology/policy handoff.
         return mai_agent.argv(model, workspace, spec), prompt_text.encode("utf-8")
-    if agent == "mai":
-        raise ValueError("MAI_DIRECT_ONLY: refuse any non-direct MAI path; will not invoke opencode.cmd")
+    if agent == "mai" and (spec or {}).get("sensitive"):
+        raise ValueError("MAI_NOT_FOR_SENSITIVE: mai is an external university server")
+    # everything else on MAI runs the opencode agent below (owner 2026-12-20; provider block in agent_env)
     cli = tool_path(agent)
     if (agent == "tyumgu" and mode == "code" and os.environ.get("AIYE_TYUMGU_MINIAGENT", "on") != "off"
             and tyumgu_agent.eligible(spec, prompt_text)):
@@ -3136,6 +3317,9 @@ def _agent_args(agent: str, mode: str, max_turns: int,
                                          CODEX2_HOME if agent == "codex2" else codex1_home())
         if model:
             args[2:2] = ["-m", model]
+        if (agent == "codex" and mode == "audit" and (spec or {}).get("ticket") in
+                ("ART-MODE-04", "PROJECTD-LIFECYCLE-BATCH") and not _attached_tools(spec)):
+            args[2:2] = ["-c", "features.shell_tool=false"]
         return args, body.encode("utf-8")
     if agent == "cursor" and mode == "code":
         body = CURSOR_HEADLESS_NOTE + body
@@ -3175,7 +3359,7 @@ def _agent_args(agent: str, mode: str, max_turns: int,
     if agent == "agy":
         # Antigravity CLI (`agy --print`, OAuth through ~/.gemini/oauth_creds.json, owner 2026-12-19) through agy_run.py: Hydrogen Low/Medium
         # only (anything else burns the subscription in a day); writes one direct_usage.jsonl row (agent=agy) and keeps <root>/agy_status.json
-        # for the dashboard health line. audit = `--mode plan` (the CLI's read-only mode), code = `--mode accept-edits` (edits run, shell asks).
+        # for the dashboard health line. audit = `--mode plan` (the CLI's read-only mode), code = `--mode auto` (edits and shell run in the job's worktree; accept-edits denied shell headless, fixed 2026-12-24).
         # No yolo, no paid fallback.
         args = [sys.executable, str(Path(__file__).resolve().with_name("agy_run.py")), "--root", str(prompt_file.parent.parent.parent),
                 "--job", prompt_file.parent.name, "--mode", mode, "--instruction", instruction,
@@ -3414,10 +3598,7 @@ def agent_env(agent: str, mode: str = "audit", safe_shell_prefixes: list[str] | 
         # without WindowsApps on PATH Codex falls back to Windows PowerShell 5.1, which works (verified live in a job worktree, 2026-10-13).
         path = os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep) if "windowsapps" not in p.lower())
         return {"CODEX_HOME": str(CODEX2_HOME), "PATH": path}
-    if agent == "mai":
-        # DIRECT runner and mai_agent.py resolve SecretRef themselves. Never put the institute key here.
-        return {}
-    if agent in ("opencode", "openrouter", "tyumgu", "anthropic", "local"):
+    if agent in ("opencode", "openrouter", "tyumgu", "anthropic", "local", "mai"):
         # opencode runs headless and AUTO-REJECTS reads outside the workspace; the hub's own cold-entry preamble tells every agent to read
         # the ecosystem entry in ~/.aiye/world/bootstrap, so that one directory is allowed (2026-10-13: WORLD-AI-IN-SRT-001 died in 54 s on it).
         # Verified live: with this rule the read succeeds, without it the turn ends. Forward slashes work on Windows.
@@ -3467,6 +3648,23 @@ def agent_env(agent: str, mode: str = "audit", safe_shell_prefixes: list[str] | 
             # prompt cache, so every agent step re-reads the whole 20-45K-token context (50-100 s per step; two 15-minute jobs did ~10 steps, 2026-11-24).
             # Verified with a fake server: 2 requests by default, 1 with both disabled. Keep background title/summary requests off even with multiple slots.
             cfg["agent"].update({"title": {"disable": True}, "summary": {"disable": True}})
+        if agent == "mai":
+            # MAI as a full opencode agent (owner 2026-12-20). The key reaches the child as AIYE_MAI_OPENCODE_KEY only on the
+            # opencode path (mai_opencode_env at launch); the direct runner and mai_agent.py still resolve it themselves.
+            import mai_endpoint
+            models = {}
+            for mid, card in MAI_MODELS.items():
+                limits = None
+                with contextlib.suppress(Exception):
+                    limits = provider_catalog.model_limits(DEFAULT_ROOT, "mai", "mai/" + mid)
+                ctx = (limits or {}).get("context")       # the catalog reports output == context; keep the card's output cap
+                models[mid] = {**card, "limit": {**card["limit"], **({"context": int(ctx)} if ctx else {})}}
+            for mid in (json_read(MODEL_TIERS).get("tiers", {}).get("mai", {}) or {}).values():
+                if isinstance(mid, str) and mid.startswith("mai/") and mid[4:] not in models:
+                    models[mid[4:]] = {"name": mid[4:]}
+            cfg["provider"] = {"mai": {"npm": "@ai-sdk/openai-compatible", "name": "MAI (university LiteLLM proxy)",
+                                       "options": {"baseURL": mai_endpoint.base_url(), "apiKey": "{env:AIYE_MAI_OPENCODE_KEY}"},
+                                       "models": models}}
         if agent == "anthropic":
             # the price table makes opencode record an exact USD cost per message (spendcap.py adds it up); 1M context, output capped to keep one job cheap
             cfg["provider"] = {"anthropic": {"models": {ANTHROPIC_MODEL.split("/", 1)[1]: {
@@ -3501,6 +3699,19 @@ def agent_env(agent: str, mode: str = "audit", safe_shell_prefixes: list[str] | 
             env["OPENROUTER_API_KEY"] = llm_secrets.resolve(OPENROUTER_KEY_URI)
         return env
     return {}
+
+
+def mai_opencode_env(agent: str, argv: list[str]) -> dict[str, str]:
+    """The MAI key and CA for an opencode MAI run only (owner 2026-12-20). Direct and mai_agent runs get nothing here."""
+    if agent != "mai" or not argv or not Path(str(argv[0])).name.lower().startswith("opencode"):
+        return {}
+    import mai_endpoint
+    from aorus_llm import secrets as llm_secrets
+    env = {"AIYE_MAI_OPENCODE_KEY": llm_secrets.resolve(MAI_KEY_URI)}
+    ca = mai_endpoint.cafile(mai_endpoint.base_url())
+    if ca:
+        env["NODE_EXTRA_CA_CERTS"] = str(ca)
+    return env
 
 
 def scrub_agent_secrets(agent: str, env: dict[str, str]) -> dict[str, str]:
@@ -3607,6 +3818,7 @@ def set_status(root: Path, jid: str, state: str, **extra: Any) -> None:
     prev = json_read(path)
     prev.update({"state": state, "updated_at": utc(), **extra})
     json_write(path, prev)
+    kanban.observe(root,jid,sys.modules.get(__name__))
     event(root, "STATE_" + state, jid, **{k: v for k, v in extra.items() if k in ("exit_code", "reason")})
 
 def stop_tree(pid: int) -> None:
@@ -3625,8 +3837,116 @@ def _plan_repairable(root: Path, plan_id: str) -> bool:
     return plan.get("state") == "ACCEPTED" and bool(plan.get("repo"))
 
 
+def snapshot_continuation(root: Path, jid: str) -> str:
+    """The snapshot SHA a follow-up job may continue from when the job itself failed or was killed ('' = none).
+
+    K12 (owner 2026-12-22, 'zero waste: never discard work'): a code job that ended FAILED, or that was
+    killed (idle / wall clock / cancel), may still have left real edits. The hub snapshots them
+    on the job's own branch; a follow-up job with `--after` + `--ref @after` must start from that snapshot
+    instead of being cancelled. A plain failure without a snapshot is still a failure.
+    """
+    folder = job_dir(root, jid)
+    status = json_read_safe(folder / "status.json", {}) or {}
+    receipt = json_read_safe(folder / "receipt.json", {}) or {}
+    outcome = receipt.get("outcome") or {}
+    snapshot = str(outcome.get("snapshot_by_hub") or "")
+    if not re.fullmatch(r"[0-9a-f]{40,64}", snapshot):
+        return ""
+    if str(receipt.get("git_head") or "") != snapshot:
+        return ""                 # the branch tip is not the snapshot: the artifact is not the job's own work
+    state = str(status.get("state") or receipt.get("state") or "")
+    if state not in ("FAILED", "TIMED_OUT", "CANCELLED", "INTERRUPTED"):
+        return ""
+    return snapshot
+
+
+CONTINUE_PROMPT_TAIL = 6000
+
+
+def continue_job(root: Path, jid: str, *, path_scope: list[str] | None = None, ticket: str | None = None,
+                 agent: str = "", model: str = "", max_seconds: int | None = None,
+                 extra_prompt: str = "") -> dict[str, Any]:
+    """Submit a new author job that continues from a failed or killed job's snapshot.
+
+    K12 (owner 2026-12-22, 'zero waste: never discard work, always repair on top'): the predecessor's work
+    is never thrown away. Its snapshot commit stays on the job's own branch (never merged, never pushed) and
+    the new job starts from exactly that commit. The scope is widened by the paths the predecessor touched
+    outside its scope, or replaced by the scope the caller gives. The usual hub tests / fix rounds / review
+    chain apply to the new job as to any other author job.
+    """
+    folder = job_dir(root, jid)
+    if not folder.is_dir():
+        raise ValueError(f"unknown job: {jid}")
+    snapshot = snapshot_continuation(root, jid)
+    if not snapshot:
+        raise ValueError("NO_SNAPSHOT_TO_CONTINUE: " + jid + " left no continuable snapshot")
+    spec = json_read_safe(folder / "spec.json", {}) or {}
+    receipt = json_read_safe(folder / "receipt.json", {}) or {}
+    outcome = receipt.get("outcome") or {}
+    state = str(receipt.get("state") or (json_read_safe(folder / "status.json", {}) or {}).get("state") or "")
+    reason = str(receipt.get("reason") or "")
+    offending = [str(p) for p in (outcome.get("scope_quarantine") or [])]
+    old_scope = [str(p) for p in (spec.get("path_scope") or [])]
+    scope = normalize_path_scope(path_scope) if path_scope else normalize_path_scope([*old_scope, *offending])
+    previous = ""
+    prompt_file = folder / "prompt.txt"
+    if prompt_file.is_file():
+        previous = prompt_file.read_text(encoding="utf-8", errors="replace")[-CONTINUE_PROMPT_TAIL:]
+    brief = (
+        f"CONTINUE the work of job {jid} (it ended {state or 'FAILED'}"
+        + (f": {reason[:200]}" if reason else "") + ").\n"
+        f"Its work is NOT lost: the hub committed it as the snapshot {snapshot} on that job's own branch, and THIS job "
+        "starts from exactly that commit (git log -3, git show --stat HEAD).\n"
+        + (f"The paths it touched outside its scope are now IN scope for this job: {', '.join(offending)}.\n" if offending else "")
+        + (f"You may edit only these repository-relative paths: {', '.join(scope)}.\n" if scope else "")
+        + "Do not start over and do not redo finished work: keep the existing changes, finish what is missing, and stop.\n"
+        + (extra_prompt.strip() + "\n" if extra_prompt and extra_prompt.strip() else "")
+        + "\n--- the original task ---\n" + previous)
+    raw: dict[str, Any] = {
+        "agent": agent or spec.get("agent") or "auto",
+        "kind": "code", "role": "implement", "mode": "code", "allow_edits": True,
+        "repo": spec.get("repo"), "ref": "@after", "after": jid,
+        "continues_from": jid,
+        "path_scope": scope or None,
+        "ticket": ticket or spec.get("ticket"),
+        "client": spec.get("client") or "AIYE",
+        "purpose": f"Continuation of {jid}",
+        "prompt": brief,
+        "run_tests": bool(spec.get("run_tests", True)),
+        "fix_cycles_left": spec.get("fix_cycles_left", 0),
+        "idle_kill": spec.get("idle_kill", True),
+    }
+    if not agent and spec.get("model"):
+        raw["model"] = spec["model"]
+    if model:
+        raw["model"] = model
+    if max_seconds:
+        raw["max_seconds"] = int(max_seconds)
+    new_id = submit(root, raw)
+    return {"job_id": new_id, "continued_from": jid, "snapshot": snapshot, "path_scope": scope,
+            "offending_paths": offending, "state": "QUEUED"}
+
+
+def continuation_verdict(root: Path, dep: str, spec: dict[str, Any] | None = None) -> tuple[str, str | None]:
+    """The dependency verdict for a job that explicitly continues from `dep` (spec.continues_from).
+
+    An explicit continuation does not wait for the hub's own pending retry of that job: the caller asked
+    for a job on that snapshot NOW (K12, owner 2026-12-22). Without the flag this is plain
+    resolve_dependency, so the ordinary chain keeps following the retry lineage.
+    """
+    verdict, effective = resolve_dependency(root, dep)
+    if verdict == "WAIT" and (spec or {}).get("continues_from") == dep:
+        if snapshot_continuation(root, dep):
+            return CONTINUABLE, dep
+    return verdict, effective
+
+
 def resolve_dependency(root: Path, initial: str) -> tuple[str, str | None]:
-    """Resolve terminal status across retry lineage; never release downstream on a false green."""
+    """Resolve terminal status across retry lineage; never release downstream on a false green.
+
+    A predecessor that failed but left a snapshot resolves to CONTINUABLE: that is not a green result
+    (a reader still waits for one), but a continuation may start from the snapshot (K12, owner 2026-12-22).
+    """
     seen: set[str] = set()
     jid = initial
     # A plan repair can add code and review for each bounded round on top of ordinary retries.
@@ -3677,7 +3997,10 @@ def resolve_dependency(root: Path, initial: str) -> tuple[str, str | None]:
                 if rows[0].get("verdict") in ("SATURATED", "BLOCKED", "NEEDS_OWNER"):
                     return "FAILED", None
         if state != "SUCCEEDED":
-            return "FAILED", None
+            # The predecessor failed. Its work may still be real: a scope violation or a kill left a
+            # snapshot on the job's own branch, and a continuation may start from it (K12, owner 2026-12-22).
+            snap = snapshot_continuation(root, jid)
+            return (CONTINUABLE, jid) if snap else ("FAILED", None)
         rec_path = folder / "receipt.json"
         rec = json_read(rec_path) if rec_path.is_file() else {}
         if rec.get("quality") in ("SUSPECT_EMPTY", "NO_CODE_DELIVERABLE"):
@@ -3717,8 +4040,15 @@ def time_floor(agent: str, mode: str, spec: dict[str, Any]) -> int:
 
 
 def idle_limit(spec: dict[str, Any]) -> float:
-    """Seconds without any log output after which a running job is killed as hung (models.json time_limits.idle_seconds); 0 = off."""
+    """Seconds without any log output after which a running job is killed as hung (models.json time_limits.idle_seconds); 0 = off.
+
+    The kill is by live-work signal, not by a blind timer (K12, owner 2026-12-22): the launcher kills only
+    when the job's logs did not grow AND its process tree burned no CPU for the whole window. A per-job
+    `idle_kill: false` never idle-kills this job; the environment switch AIYE_IDLE_KILL=off still wins.
+    """
     if os.environ.get("AIYE_IDLE_KILL", "on").strip().lower() in ("off", "0", "false", "no"):
+        return 0.0
+    if spec.get("idle_kill") is False:
         return 0.0
     try:
         return float(((json_read(MODEL_TIERS).get("time_limits") or {}).get("idle_seconds") or {}).get(spec.get("agent")) or 0)
@@ -3813,8 +4143,8 @@ def create_worktree(root: Path, jid: str, spec: dict[str, Any]) -> tuple[Path, s
     if ref != "@after":
         ref = spec.get("ref_sha") or ref
     if ref == "@after":  # resolve author across retries; reviewer sees committed changes only
-        verdict, final_job = resolve_dependency(root, spec["after"])
-        if verdict != "SUCCEEDED" or not final_job:
+        verdict, final_job = continuation_verdict(root, spec["after"], spec)
+        if verdict not in ("SUCCEEDED", CONTINUABLE) or not final_job:
             raise RuntimeError("after dependency is not accepted")
         final_folder = job_dir(root, final_job)
         rec = json_read(final_folder / "receipt.json")
@@ -3937,6 +4267,7 @@ def execute(root: Path, jid: str) -> None:
     trace_summary: dict[str, Any] | None = None
     drive_info: dict[str, Any] | None = None
     tools_info: dict[str, Any] | None = None
+    runner_info: dict[str, Any] | None = None     # which runner executed the job (receipt field `runner`), bug-01MAAN36KB13PJAR27VX52JD6R
     drive_restore = None
     budget_attempt = None
     try:
@@ -4101,6 +4432,18 @@ def execute(root: Path, jid: str) -> None:
                     attached, tools_skipped = [], {}
                 else:
                     attached, tools_skipped = job_tools.select(spec, prompt_path.read_text(encoding="utf-8"))
+                prefetch_ids = [] if spec.get("kind") == indago_job.KIND else drive_prefetch.needed(spec, prompt_path.read_text(encoding="utf-8"))
+                if prefetch_ids:    # agent without MCP tools (mai ...): the hub reads the Drive links itself (bug-01MAA1DCAXFH)
+                    pre_text, pre_report = drive_prefetch.block(prefetch_ids)
+                    json_write(folder / "drive_prefetch.json", {"files": pre_report})
+                    if not all(r["ok"] for r in pre_report) and not spec.get("allow_missing_sources"):
+                        bad = "; ".join(f"{r['id']}: {r['error']}" for r in pre_report if not r["ok"])[:400]
+                        errors.write_text("SOURCE_UNAVAILABLE: Google Drive source not readable: " + bad + chr(10), encoding="utf-8")
+                        output.write_text("", encoding="utf-8")
+                        raise drive_tools.DriveUnavailable("SOURCE_UNAVAILABLE: Google Drive source not readable: " + bad)
+                    with_drive = folder / "prompt_with_drive.txt"
+                    with_drive.write_text(pre_text + prompt_path.read_text(encoding="utf-8"), encoding="utf-8")
+                    prompt_path = with_drive
                 if "drive" in tools_skipped:
                     drive_info = {"attached": False, "why": tools_skipped["drive"]}
                 if "drive" in attached:
@@ -4164,6 +4507,8 @@ def execute(root: Path, jid: str) -> None:
                 shell = windows_shell.canonical_windows_shell()
                 if shell:
                     launch_doc["codex_shell"] = shell
+            runner_info = _runner_info(argv, actual_host, spec, launch_spec, prompt_path)
+            launch_doc["runner"] = runner_info
             json_write(folder / "launch.json", launch_doc)
             # Phase 2 admission + the one permitted paid-dispatch claim, as close to the provider
             # call as the code allows (plan Part 2 §2.3). A no-op unless the gate is on; a refusal
@@ -4178,16 +4523,17 @@ def execute(root: Path, jid: str) -> None:
             extra_env = {"AIYE_EXEC_JOB_ID": jid, "AIYE_EXEC_DEPTH": str(spec.get("depth", 0)),
                          **launch_agent_env(spec["agent"], spec["mode"], folder, safe_shell_prefixes, launch_spec)}
             if spec.get("kind") == indago_job.KIND:
-                extra_env["PYTHONPATH"] = indago_job.pythonpath() + (
+                extra_env["PYTHONPATH"] = indago_job.pythonpath(indago_job.is_direct(spec, prompt_path)) + (
                     os.pathsep + extra_env["PYTHONPATH"] if extra_env.get("PYTHONPATH") else "")
                 extra_env["PYTHONUTF8"] = "1"
             launch_kwargs = dict(argv=argv, feed=feed, workdir=workdir, folder=folder, max_seconds=duration,
                                  env=scrub_agent_secrets(spec["agent"], child_env({
                                      "AIYE_EXEC_JOB_ID": jid, "AIYE_EXEC_DEPTH": str(spec.get("depth", 0)),
                                      **launch_agent_env(spec["agent"], spec["mode"], folder, safe_shell_prefixes, launch_spec),
-                                     **({"PYTHONPATH": indago_job.pythonpath(),
+                                     **({"PYTHONPATH": indago_job.pythonpath(indago_job.is_direct(spec, prompt_path)),
                                          "INDAGO_PORT_HOME": str(indago_job.INDAGO_PORT),
-                                         "PYTHONUTF8": "1"} if spec.get("kind") == indago_job.KIND else {})}, agent=spec["agent"])),
+                                         "PYTHONUTF8": "1"} if spec.get("kind") == indago_job.KIND else {})}, agent=spec["agent"]))
+                                 | mai_opencode_env(spec["agent"], argv),
                                  on_start=launched, stop_tree=stop_tree)
             if idle_limit(spec):                        # only where configured: other launchers keep their exact signature
                 launch_kwargs["idle_seconds"] = idle_limit(spec)
@@ -4245,12 +4591,14 @@ def execute(root: Path, jid: str) -> None:
         with contextlib.suppress(Exception):
             git_head = git(Path(worktree), "rev-parse", "HEAD")
             diff = git(Path(worktree), "status", "--short", raw=True)[:10000]
+    scope_quarantine: list[str] = []
     if worktree and spec.get("loop_scope") and status == "SUCCEEDED" and spec.get("mode") == "code":
         try:
             changed = loop_changed_paths(Path(worktree), git_head_at_start)
             outside = loop_scope_violations(changed, spec["loop_scope"])
             if outside:
                 status, reason = "FAILED", "LOOP_SCOPE_VIOLATION: " + ", ".join(outside[:10])
+                scope_quarantine = list(outside)
         except Exception as exc:
             status, reason = "FAILED", f"LOOP_SCOPE_CHECK_FAILED: {type(exc).__name__}"
     if worktree and spec.get("path_scope") and spec.get("mode") == "code":
@@ -4260,8 +4608,18 @@ def execute(root: Path, jid: str) -> None:
             if outside:
                 status = "FAILED"
                 reason = "PATH_SCOPE_VIOLATION: " + ", ".join(outside[:10])
+                scope_quarantine = list(outside)
         except Exception as exc:
             status, reason = "FAILED", f"PATH_SCOPE_CHECK_FAILED: {type(exc).__name__}"
+    if worktree and spec.get("fix_scope") and status == "SUCCEEDED" and spec.get("mode") == "code":
+        try:
+            outside = loop_scope_violations(loop_changed_paths(Path(worktree), git_head_at_start), spec["fix_scope"])
+            if outside:
+                status = "FAILED"
+                reason = "FIX_SCOPE_VIOLATION: automatic fix edited outside the order's paths: " + ", ".join(outside[:10])
+                scope_quarantine = list(outside)
+        except Exception as exc:  # noqa: BLE001
+            status, reason = "FAILED", f"FIX_SCOPE_CHECK_FAILED: {type(exc).__name__}"
     # the hub's own handoff file is not work: it must neither count as a deliverable nor be snapshotted
     diff = chr(10).join(ln for ln in diff.splitlines() if not ln.rstrip().endswith(HANDOFF_FILE))
     # A native mini-agent can stop cleanly at its scoped turn ceiling while
@@ -4275,10 +4633,17 @@ def execute(root: Path, jid: str) -> None:
         reason = "max_turns: scoped agent turn budget exhausted; partial work preserved when present"
     # the provider's own quota refusal (class `limit`) cuts a job off mid-work just like a timeout: its edits must survive and be continued
     limit_stop = bool(status == "FAILED" and reason == "agent exited nonzero" and diagnose.limit_stop_line(_tail(output), _tail(errors)))
+    # A scope violation is a FAILURE of the job, never of the work it did: the edits are real and the hub
+    # keeps them (owner 2026-12-22, K12 'zero waste: never discard work, always repair on top'). The job
+    # stays FAILED; the snapshot makes the work continuable and the receipt names the offending paths.
+    scope_failed = bool(status == "FAILED" and str(reason).startswith(SCOPE_VIOLATION_PREFIXES))
     snapshot_sha = ""
-    # A wall-clock timeout (default 900 s) must not strand the agent's edits uncommitted either (the GPT fix job left
+    # A wall-clock timeout (default 3600 s) must not strand the agent's edits uncommitted either (the GPT fix job left
     # 458/217 lines with no commit, 2026-11-23): the snapshot sits on the job's isolated branch, TIMED_OUT stays a failure.
-    if (worktree and spec.get("repo") and (status in ("SUCCEEDED", "TIMED_OUT") or turn_stop or limit_stop) and spec["mode"] == "code" and spec.get("allow_edits")
+    # No failed or killed author may strand its edits uncommitted. The snapshot sits on the job's isolated
+    # branch and is a continuation artifact, never a promotion of FAILED/TIMED_OUT/CANCELLED to success.
+    if (worktree and spec.get("repo") and (status in ("SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED", "INTERRUPTED") or turn_stop or limit_stop)
+            and spec["mode"] == "code" and spec.get("allow_edits")
             and diff.strip() and not spec.get("in_place") and not branch_lease(spec)):
         # Lease jobs keep the agent's ordinary commits and any unfinished files exactly as-is;
         # Branch Manager archives unfinished work instead of manufacturing a Hub snapshot.
@@ -4323,6 +4688,8 @@ def execute(root: Path, jid: str) -> None:
     seconds = (datetime.fromisoformat(ended) - datetime.fromisoformat(started)).total_seconds()
     diag = finalize_accounting(folder, spec, status, exit_code, seconds, git_evidence=git_evidence,
                                trace=trace_summary)
+    with contextlib.suppress(Exception):
+        provider_outage.note_job_end(spec.get("agent"), diag, reason)   # event-driven outage watch: no polling of job folders
     if diag and diag.get("class") in ("transient_network", "agent_error", "timeout") and spec.get("agent") in reachability.endpoints():
         reachability.check_now(root, spec["agent"], on_change=provider_change(root))
     elif (diag and diag.get("class") in ("agent_error", "quota", "rate_limit") and spec.get("agent") in dict(reachability.plan_probes())
@@ -4396,12 +4763,19 @@ def execute(root: Path, jid: str) -> None:
         quality = diagnose.audit_completion_quality(prompt_chars, out_tail) or quality
     outcome = report.outcome(spec["mode"], bool(spec.get("allow_edits")), bool(spec.get("repo")), diff,
                              git_head_at_start, git_head, git, worktree, len(out_tail), snapshot_sha)
+    if scope_quarantine:
+        # the paths the agent touched outside its scope: named in the receipt so the caller can widen the
+        # scope for the continuation instead of losing the work (K12, owner 2026-12-22)
+        outcome["scope_quarantine"] = sorted(set(scope_quarantine))[:100]
     if hunt_outcome:
         outcome = {**outcome, **{key: hunt_outcome.get(key) for key in
                     ("hunt_id", "evidence", "reason_codes", "quality", "degradations", "models_used", "fulltext")}}
+        if "forest" in hunt_outcome:
+            outcome["forest"] = hunt_outcome["forest"]
     receipt = {
         "schema": "AIYE_LOCAL_EXEC_RECEIPT_v0.1", "job_id": jid, "outcome": outcome, "tests": tests_result,
         **({"drive_tools": drive_info} if drive_info else {}),      # only jobs that touched Google Drive (receipt shape unchanged otherwise)
+        **({"runner": runner_info} if runner_info else {}),          # direct_run vs CLI, and why a direct-eligible job went to the CLI
         **({"tools": tools_info} if tools_info and (tools_info.get("attached") or tools_info.get("skipped")) else {}),  # job tools the agent got (job_tools.json); absent when none
         "usage_tokens": (int(re.sub(r"\D", "", match.group(1))) if
                          (match := _TOKENS_RE.search(_tail(folder / "stderr.log") + "\n" + _tail(folder / "stdout.log"))) and
@@ -4411,6 +4785,7 @@ def execute(root: Path, jid: str) -> None:
         "diagnosis": diag, "quality": quality,
         "git_evidence": git_evidence,
         "code_deliverable": (git_evidence or {}).get("has_code_deliverable") if git_evidence else None,
+        **({"scope_quarantine": outcome["scope_quarantine"]} if scope_quarantine else {}),
         # Owner grants (allow_commands) are tracked separately in spec.json; this is only the automatic
         # code-mode defaults (HUB-SAFE-SHELL-001), recorded here so a receipt shows exactly what a job could run.
         "safe_shell": {"enabled": command_grants.safe_shell_enabled(), "prefixes": safe_shell_prefixes,
@@ -4451,9 +4826,14 @@ def execute(root: Path, jid: str) -> None:
         receipt["in_place"] = True
         receipt["in_place_layout"] = in_place_layout
         receipt["in_place_publish"] = in_place_publish
+    if spec.get("swarm_member"):      # only a swarm-lane job carries these keys (the receipt key set of ordinary jobs is golden)
+        receipt["swarm_lane"] = spec.get("swarm_lane")
+        receipt["review_quality"] = spec.get("review_quality")
     if hunt_outcome:
         receipt["indago_hunt"] = {k: hunt_outcome.get(k) for k in
             ("hunt_id", "quality", "evidence", "reason_codes", "degradations", "models_used", "fulltext")}
+        if "forest" in hunt_outcome:
+            receipt["indago_hunt"]["forest"] = hunt_outcome["forest"]
         receipt["quality"] = hunt_outcome.get("quality") or receipt.get("quality")
     if spec["agent"] == "claude":
         receipt.update({
@@ -4471,6 +4851,11 @@ def execute(root: Path, jid: str) -> None:
         with contextlib.suppress(Exception):  # telemetry cannot fail a job
             receipt["tokens"] = job_attribution.usage_for_job(root, jid) or {"input": 0, "output": 0, "cache": 0, "source": "unknown", "provenance": []}
             json_write(folder / "receipt.json", receipt)
+    usage = ((outcome.get("forest") or {}).get("stats") or {}).get("usage") or {}
+    if usage.get("metered") and (receipt.get("tokens") or {}).get("source", "unknown") == "unknown":
+        receipt["tokens"] = {"input": usage["input"], "output": usage["output"], "cache": 0,
+                             "source": "forest.calls.jsonl", "provenance": ["indago_result.json"]}
+        json_write(folder / "receipt.json", receipt)
     with contextlib.suppress(Exception):  # the report is evidence for humans; it must never break a job
         receipt["report_path"] = str(report.write_report(folder, spec, receipt, out_tail))
         json_write(folder / "receipt.json", receipt)
@@ -4486,7 +4871,12 @@ def execute(root: Path, jid: str) -> None:
         event(root, "PROJECT_BUDGET_SETTLEMENT_FAILED", jid, error_type=type(exc).__name__)
     if status == "SUCCEEDED" and tests_result and tests_result.get("verdict") == "FAIL":
         try:
-            fix_id = pipeline.spawn_fix(root, spec, jid, tests_result, lambda r, raw_: submit(r, raw_, internal=True), json_read_safe, json_write)
+            fix_changed: list[str] = []
+            if worktree and git_head_at_start:
+                with contextlib.suppress(Exception):
+                    fix_changed = [e[3:] for e in loop_changed_paths(Path(worktree), git_head_at_start) if len(e) > 3 and e[3:] != HANDOFF_FILE]
+            fix_id = pipeline.spawn_fix(root, spec, jid, tests_result, lambda r, raw_: submit(r, raw_, internal=True), json_read_safe, json_write,
+                                        changed_paths=fix_changed)
             if fix_id:
                 event(root, "FIX_CYCLE", jid, fix_job=fix_id, left=int(spec.get("fix_cycles_left") or 0) - 1)
         except Exception as exc:  # noqa: BLE001 - a failed fix attempt leaves the plain TESTS_FAILED result
@@ -4642,9 +5032,10 @@ def finalize_accounting(folder: Path, spec: dict[str, Any], status: str, exit_co
             direct_usage.record_once(provider, tokens_n, spec["job_id"], source=source,
                                      model=spec.get("model", ""), seconds=seconds)
     prompt_file = folder / "prompt.txt"
-    prompt_chars = len(prompt_file.read_text(encoding="utf-8")) if prompt_file.exists() else 0
+    prompt_body = prompt_file.read_text(encoding="utf-8") if prompt_file.exists() else ""
+    prompt_chars = len(prompt_body)
     diag = diagnose.classify(spec, status, exit_code, out, err, seconds, prompt_chars,
-                             git_evidence=git_evidence, trace=trace)
+                             git_evidence=git_evidence, trace=trace, prompt_text=prompt_body)
     if diag and diag["class"] == "limit":
         with contextlib.suppress(Exception):
             budget.record_limit_hit(budget_key_of(spec["agent"], spec.get("model") or ""), diag["evidence"],
@@ -4705,6 +5096,17 @@ def verify_only_report_delivered(spec: dict[str, Any], folder: Path, diag: dict[
     return len(diagnose.strip_reasoning(text).strip()) >= VERIFY_ONLY_ANSWER_CHARS
 
 
+def web_chat_human_stop(folder: Path, spec: dict[str, Any]) -> bool:
+    """True when a web chat agent ended on its own `HUMAN:` line (chat_web.py / gemini_web.py)."""
+    agent = str(spec.get("agent") or "")
+    if agent not in WEB_CHAT_AGENTS:
+        return False
+    try:
+        return f"HUMAN: {agent} " in (folder / "stderr.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
 def autorepair(root: Path, jid: str, folder: Path, spec: dict[str, Any], diag: dict[str, Any]) -> str | None:
     """Bounded executor-local recovery. Refusal evidence never grants global policy authority.
 
@@ -4717,6 +5119,13 @@ def autorepair(root: Path, jid: str, folder: Path, spec: dict[str, Any], diag: d
     """
     if diag.get("quality") == "DELIVERED_UNVERIFIED":
         return None       # the job succeeded (HUB-DELIVERED-STATUS-001): nothing to repair, no gate event to log
+    if spec.get("external_transport") == "SWARM" or (
+            spec.get("kind") == indago_job.KIND and spec.get("ticket") == "INDAGO-SWARM-HUNT-001"):
+        # Only the keeper can spend another round. A generic continuation would
+        # lose the card binding or turn a typed Indago case into a bare query.
+        event(root, "RETRY_GATED", jid, reason_code="swarm_keeper_owns_retry",
+              diagnosis=diag.get("class", ""))
+        return None
     if spec.get("client") == bugreports.DOCTOR_CLIENT:
         # the bug doctor never makes a doctor and is never retried by the hub: its own two attempts are inside `doctor review`
         event(root, "RETRY_GATED", jid, reason_code="doctor_single_job_per_attempt", diagnosis=diag.get("class", ""))
@@ -4740,6 +5149,10 @@ def autorepair(root: Path, jid: str, folder: Path, spec: dict[str, Any], diag: d
     # (owner 2026-10-14: if sending to TyumGU ends in a fall instead of a handover, the hub is at fault). So its failure never uses up an attempt of the
     # real task, never ends in 'none'/'retry_same' (the sampled provider is avoided), and is retried even when the attempts are otherwise spent.
     sampled = (spec.get("routing") or {}).get("decision") == "SAMPLE"
+    if not sampled and web_chat_human_stop(folder, spec):
+        # a captcha / limit / missing login of a web chat waits for a person: every retry is one more automated send to that site (z.ai, 2026-12-23)
+        event(root, "RETRY_GATED", jid, reason_code="web_chat_human_stop", diagnosis=cls)
+        return None
     if (cls in ("safety_denial", "sandbox_block", "needs_approval", "workspace_trust", "auth")
             or diag.get("outcome") in ("safety_denial", "authorization_restriction", "sandbox_block")
             or spec.get("sensitive") or spec.get("experiment")):
@@ -4853,6 +5266,8 @@ def autorepair(root: Path, jid: str, folder: Path, spec: dict[str, Any], diag: d
             "loop_review_of": spec.get("loop_review_of"),
             "sensitive": spec.get("sensitive", False),
             "direct": spec.get("direct"),
+            # a retry is the same unit of work: a job that must never be idle-killed stays that way
+            "idle_kill": spec.get("idle_kill", True),
             # The fields that put a job INTO its chain. Before 2026-10-14 a retry dropped them: the author of the round-3 Hubibi order came back after a
             # restart with run_tests=False and no order_id (the order's hub tests silently never ran), and plan moves lost also_after (a retry could start
             # when only its first parent was done).
@@ -4914,6 +5329,7 @@ def autorepair(root: Path, jid: str, folder: Path, spec: dict[str, Any], diag: d
 
 HANDOVER = threading.Event()        # set inside an OLD supervisor that has handed the queue to a successor and only drains its own jobs
 HANDOVER_WAIT_SECONDS = 90
+OUTAGE_TICK_SECONDS = 60           # provider_outage walks job folders only after a watched provider's job died on 'unreachable' (note_job_end); a tick otherwise reads one small file
 
 
 class SupervisorLock:
@@ -5035,13 +5451,14 @@ def is_jobs_own_process(pid: Any, started_at: str | None) -> bool:
     return created is not None and started - timedelta(seconds=5) <= created <= started + timedelta(seconds=60)
 
 
-def foreign_running(root: Path, mine: set[str]) -> list[dict[str, Any]]:
-    """Specs of jobs RUNNING under ANOTHER live supervisor process (a draining predecessor): the successor counts them against the slot limits."""
+def foreign_running(root: Path, mine: set[str], seen: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Specs of jobs RUNNING under ANOTHER live supervisor process (a draining predecessor): the successor counts them against the slot limits.
+    `seen`: statuses the caller has just read ({job id: status}), so one scheduler pass walks the job folders once."""
     out = []
-    for folder in (root / "jobs").glob("jx-*"):
+    for folder in (root / "jobs").glob("jx-*") if seen is None else [root / "jobs" / jid for jid in seen]:
         if folder.name in mine:
             continue
-        st = json_read_safe(folder / "status.json", {}) or {}
+        st = (json_read_safe(folder / "status.json", {}) or {}) if seen is None else seen[folder.name]
         if st.get("state") == "RUNNING" and st.get("supervisor_pid") not in (None, os.getpid()) and pid_alive(st.get("supervisor_pid")):
             spec = json_read_safe(folder / "spec.json", {}) or {}
             if spec:
@@ -5560,7 +5977,22 @@ def cheap_model_of(agent: str) -> str:
     return (json_read(MODEL_TIERS)["tiers"].get(agent) or {}).get("cheap", "")
 
 
-def is_model_blocked(root: Path | None, agent: str, model: str) -> bool:
+def paid_review_bypass(root: Path | None, spec: dict[str, Any] | None) -> bool:
+    """A swarm REVIEW opened to a paid reviewer (swarm_lane.json paid_review) is not held by the owner's stop of that paid executor.
+    Only role review, only the lane's paid executors; every other role and every free executor keeps the stop."""
+    return bool(spec and isinstance(spec.get("paid_review_open"), dict) and spec.get("role") == "review")
+
+
+def blocked_agents_for(root: Path | None, spec: dict[str, Any] | None) -> set[str]:
+    blocked = set(block.agents(root))
+    if paid_review_bypass(root, spec):
+        blocked -= set(swarm_lane.load(root).get("paid") or [])
+    return blocked
+
+
+def is_model_blocked(root: Path | None, agent: str, model: str, spec: dict[str, Any] | None = None) -> bool:
+    if paid_review_bypass(root, spec) and agent in set(swarm_lane.load(root).get("paid") or []):
+        return False
     return root is not None and block.model_blocked(root, agent, model, cheap_model_of(agent))
 
 
@@ -5637,8 +6069,8 @@ def reroute_blocked(root: Path, folder: Path, spec: dict[str, Any], *,
             if spec.get("role") == "review" and model_guard_enabled():
                 author = review_author(root, spec.get("after"), list(spec.get("also_after") or []))
                 author_price = price_out(author.get("agent", ""), author.get("model", "")) if author else None
-                if r["agent"] in FREE_ANSWER_AGENTS and has_paid_author(
-                        root, spec.get("after"), list(spec.get("also_after") or [])):
+                if (r["agent"] in FREE_ANSWER_AGENTS and not spec.get("swarm_member") and has_paid_author(
+                        root, spec.get("after"), list(spec.get("also_after") or []))):
                     review_refused = True
                     avoid = sorted(set(avoid) | {r["agent"]})
                     continue
@@ -5889,13 +6321,44 @@ def organ_health_ready(root: Path, jid: str, spec: dict[str, Any]) -> bool:
     return True
 
 
+# Jobs already seen finished are not looked at again by the scheduler (owner 2026-12-26, group 1 of audit 2: ~590 status.json were stat'ed twice a
+# second although a finished job does not come back by itself). The only way back is `requeue` (another process): it touches RESCAN_MARKER, which
+# empties the memo; a full look at every folder also happens once a day.
+RESCAN_MARKER = "schedule-rescan.request"
+TERMINAL_RECHECK_SECONDS = 24 * 3600
+_FINISHED: dict[str, dict[str, Any]] = {}      # str(root) -> {"stamp": float, "names": set}
+
+
+def _finished_names(root: Path) -> set[str]:
+    memo = _FINISHED.setdefault(str(root), {"stamp": 0.0, "names": set()})
+    try:
+        marker = (root / RESCAN_MARKER).stat().st_mtime
+    except OSError:
+        marker = 0.0
+    if marker > memo["stamp"] or time.time() - memo["stamp"] > TERMINAL_RECHECK_SECONDS:
+        memo["names"] = set()
+        memo["stamp"] = time.time()
+    return memo["names"]
+
+
 def schedule(root: Path, running: dict[str, tuple[threading.Thread, dict[str, Any]]]) -> list[str]:
     """Start every queued job that fits the slot limits; children (deeper) first, then FIFO."""
     reap(running)
+    onboard=set(running)
     queued = []
+    seen: dict[str, dict[str, Any]] = {}
+    finished = _finished_names(root)
     for folder in (root / "jobs").glob("jx-*"):
-        st = folder / "status.json"
-        if folder.name in running or not st.exists() or (json_read_safe(st, {}) or {}).get("state") != "QUEUED":
+        if folder.name in finished and folder.name not in running:
+            continue
+        if folder.name not in running:
+            seen[folder.name] = json_read_safe(folder / "status.json", {}) or {}
+            if seen[folder.name].get("state") in TERMINAL:
+                finished.add(folder.name)
+        current = seen.get(folder.name, {}).get("state")
+        if current in ("QUEUED","RUNNING"):
+            onboard.add(folder.name)
+        if current != "QUEUED":
             continue
         spec = json_read_safe(folder / "spec.json")
         if not spec or not job_published(folder, spec):
@@ -5910,7 +6373,7 @@ def schedule(root: Path, running: dict[str, tuple[threading.Thread, dict[str, An
         nb = spec.get("not_before")
         if nb and datetime.fromisoformat(nb) > datetime.now(timezone.utc):
             continue  # back-off after a transient failure
-        if spec.get("agent") in block.agents(root) or is_model_blocked(root, spec.get("agent") or "", spec.get("model") or ""):
+        if spec.get("agent") in blocked_agents_for(root, spec) or is_model_blocked(root, spec.get("agent") or "", spec.get("model") or "", spec):
             spec = reroute_blocked(root, folder, spec)
             if spec is None:
                 continue
@@ -5940,11 +6403,19 @@ def schedule(root: Path, running: dict[str, tuple[threading.Thread, dict[str, An
                 else:
                     verdict, effective = "FAILED", None
             else:
-                verdict, effective = resolve_dependency(root, dep)
+                verdict, effective = continuation_verdict(root, dep, spec)
             if verdict == "FAILED":
                 set_status(root, folder.name, "CANCELLED", reason=f"dependency {dep} exhausted")
                 continue
-            if verdict != "SUCCEEDED":
+            if verdict == CONTINUABLE:
+                # The predecessor failed but left a snapshot (a scope violation, a kill). Only a job that
+                # CONTINUES from that snapshot (a code job on `--after` + `--ref @after`) may start: a
+                # reader still waits for a green predecessor (K12, owner 2026-12-22).
+                if not (spec.get("mode") == "code" and spec.get("allow_edits") and spec.get("ref") == "@after"):
+                    set_status(root, folder.name, "CANCELLED",
+                               reason=f"dependency {dep} failed without a green result")
+                    continue
+            elif verdict != "SUCCEEDED":
                 continue
             waiting = False
             for other in spec.get("also_after") or []:
@@ -5953,7 +6424,7 @@ def schedule(root: Path, running: dict[str, tuple[threading.Thread, dict[str, An
                     set_status(root, folder.name, "CANCELLED", reason=f"dependency {other} exhausted")
                     waiting = None
                     break
-                if ov != "SUCCEEDED":
+                if ov not in ("SUCCEEDED", CONTINUABLE):
                     waiting = True
             if waiting is None or waiting:
                 continue
@@ -5995,8 +6466,9 @@ def schedule(root: Path, running: dict[str, tuple[threading.Thread, dict[str, An
     cfg = slot_config(root)
     cfg["effective_total"] = effective_total(cfg)
     cfg["remote_hosts"] = remote_host.load_hosts(root)
-    inherited = foreign_running(root, set(running))                 # jobs still draining under the predecessor supervisor
-    for _, _, _, jid, spec in sorted(queued, key=lambda q: q[:4]):
+    kanban.reconcile(root,onboard,sys.modules.get(__name__))
+    inherited = foreign_running(root, set(running), seen)                 # jobs still draining under the predecessor supervisor
+    for _, _, _, jid, spec in kanban.dispatch(root,queued,sys.modules.get(__name__)):
         # Intake validation did not exist for jobs already queued when a model
         # policy changed. Re-check at the last scheduler boundary, after all
         # dependencies are satisfied but before slot reservation or launch.
@@ -6035,7 +6507,7 @@ def schedule(root: Path, running: dict[str, tuple[threading.Thread, dict[str, An
             if not organ_health_ready(root, jid, spec):
                 continue
         if spec.get("order_id"):
-            import order_hold                  # a whole order past 1 M ordinary tokens waits for the owner (2026-12-09)
+            import order_hold                  # a whole order past 1 M ordinary tokens: a panel warning by default (owner 2026-12-22); his 'hold' mode still waits
             held = order_hold.check(root, spec)
             if held:
                 if (json_read_safe(job_dir(root, jid) / "status.json", {}) or {}).get("wait_reason") != held["wait"]:
@@ -6088,6 +6560,12 @@ def _safe_plan_tick(root: Path) -> None:
 
 def _supervisor_dispatch(root: Path, running: dict[str, tuple[threading.Thread, dict[str, Any]]]) -> list[str]:
     """Advance plan repairs, then dispatch queued jobs even if the tick failed."""
+    if (root/"swarm-pending").is_dir():
+        try:
+            import swarm_native
+            swarm_native.tick(root,sys.modules[__name__])
+        except Exception as exc:
+            event(root,"SWARM_TICK_ERROR",error=str(exc)[:180])
     _safe_plan_tick(root)
     return schedule(root, running)
 
@@ -6245,8 +6723,10 @@ def daemon(root: Path, takeover: bool = False, force_source: bool = False) -> No
         proxy = None
         with contextlib.suppress(Exception):
             proxy = tyumgu_proxy.start_default()               # 127.0.0.1 only; refuses everything while the owner's gate is closed
+        close_qwen_doors = None
         with contextlib.suppress(Exception):
             import qwen4_gateway                               # OpenClaw's door to the local Qwen4; 429 when all server slots are busy
+            close_qwen_doors = qwen4_gateway.stop_default
             qwen4_gateway.start_default()
         reachability.start(root, on_change=provider_change(root), stop=HANDOVER)
         threading.Thread(target=limits_loop, args=(root,), name="limits", daemon=True).start()
@@ -6254,6 +6734,8 @@ def daemon(root: Path, takeover: bool = False, force_source: bool = False) -> No
         threading.Thread(target=watch.worker, args=(root, HANDOVER, lambda kind, **f: event(root, kind, **f)), name="watch", daemon=True).start()
         import chat_follow
         threading.Thread(target=chat_follow.worker, args=(root, HANDOVER, lambda kind, **f: event(root, kind, **f)), name="chat-follow", daemon=True).start()
+        import tab_wait
+        threading.Thread(target=tab_wait.worker, args=(root, HANDOVER, lambda kind, **f: event(root, kind, **f)), name="tab-wait", daemon=True).start()
         threading.Thread(target=provider_catalog.worker, args=(root, HANDOVER, lambda kind, **f: event(root, kind, **f)), name="provider-catalog", daemon=True).start()
         threading.Thread(target=plan_sweep_worker, args=(root,), name="plan-sweep", daemon=True).start()
         threading.Thread(target=local_llm.idle_worker, args=(root, HANDOVER, lambda kind, **f: event(root, kind, **f)), name="local-llm-idle", daemon=True).start()
@@ -6274,6 +6756,7 @@ def daemon(root: Path, takeover: bool = False, force_source: bool = False) -> No
         running: dict[str, tuple[threading.Thread, dict[str, Any]]] = {}
         stopping = False
         last_schedule_error = 0.0
+        last_outage_tick = float("-inf")
         last_web_order_sweep = float("-inf")
         while True:
             if (root / "stop.request").exists():
@@ -6285,6 +6768,10 @@ def daemon(root: Path, takeover: bool = False, force_source: bool = False) -> No
                     # a successor asked for the queue: stop scheduling, free the port/lock/loops at once, keep draining OUR jobs
                     HANDOVER.set()
                     stopping = True
+                    # Both Qwen4 doors share one arbiter. Retire them before
+                    # releasing the queue lock; already accepted streams drain.
+                    if close_qwen_doors:
+                        close_qwen_doors()
                     with contextlib.suppress(Exception):
                         dashboard.stop()
                     if proxy is not None:
@@ -6303,7 +6790,12 @@ def daemon(root: Path, takeover: bool = False, force_source: bool = False) -> No
                     except Exception as exc:  # noqa: BLE001 - a bad web order must not stop dispatch
                         event(root, "WEB_ORDER_SWEEP_ERROR", error=f"{type(exc).__name__}: {str(exc)[:160]}")
                     try:
-                        for prov in provider_outage.tick(root)["closed"]:   # close a provider that stopped answering; probe it after 1 h, then every 3 h; reopen when it is back
+                        if time.monotonic() - last_outage_tick >= OUTAGE_TICK_SECONDS:
+                            last_outage_tick = time.monotonic()
+                            outage_closed = provider_outage.tick(root)["closed"]
+                        else:
+                            outage_closed = []
+                        for prov in outage_closed:   # close a provider that stopped answering; probe it after 1 h, then every 3 h; reopen when it is back
                             event(root, "PROVIDER_OUTAGE_CLOSED", provider=prov)
                     except Exception as exc:  # noqa: BLE001 - the watch must not stop dispatch
                         event(root, "PROVIDER_OUTAGE_ERROR", error=f"{type(exc).__name__}: {str(exc)[:160]}")
@@ -6388,6 +6880,8 @@ def requeue(root: Path, jid: str) -> str:
     for key in ("organ_wait_since", "organ_health_deadline_at", "organ_health_next_check_at", "wait_reason", "error_class", "ended_at"):
         st.pop(key, None)
     json_write(folder / "status.json", st)
+    with contextlib.suppress(OSError):
+        (root / RESCAN_MARKER).write_text(jid, encoding="utf-8")     # the running supervisor forgets which jobs it saw finished
     event(root, "REQUEUED", jid)
     return "QUEUED"
 
@@ -6779,7 +7273,8 @@ def plan_estimator(root: Path, urgency: str):
 
 
 def plan_job_state(root: Path):
-    return lambda jid: (json_read_safe(job_dir(root, jid) / "status.json", {}) or {}).get("state", "?")
+    import swarm_native
+    return lambda jid: (json_read_safe(job_dir(root, jid) / "status.json", {}) or swarm_native.waiting_state(root,jid)).get("state", "?")
 
 
 def plan_job_answer(root: Path):
@@ -6815,6 +7310,11 @@ def plan_sweep_worker(root: Path, interval: float = 60.0) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     args_list = list(sys.argv[1:] if argv is None else argv)
+    if args_list[:1] == ["kanban"]:
+        return kanban.main(args_list[1:], sys.modules[__name__])
+    if args_list[:1] == ["swarm"]:
+        import swarm_cli
+        return swarm_cli.main(args_list[1:], hub=sys.modules[__name__])
     try:
         _main(argv)
     except SystemExit:
@@ -6905,6 +7405,18 @@ def _main(argv: list[str] | None = None) -> None:
     sub.add_parser("stop")
     rq_ = sub.add_parser("requeue", help="put a job whose agent never ran back in the queue under the same id")
     rq_.add_argument("job_id")
+    con_ = sub.add_parser("continue",
+                           help="submit a new author job that continues from a failed/killed job's snapshot "
+                                "(never discard work; the scope is widened by the paths the job touched outside it)")
+    con_.add_argument("job_id")
+    con_.add_argument("--path-scope", dest="path_scope", action="append", default=None,
+                      help="repository-relative path prefix the new job may edit; repeatable "
+                           "(default: the old scope widened by the paths the predecessor touched outside it)")
+    con_.add_argument("--ticket", default=None, help="work-line key (default: the predecessor's ticket)")
+    con_.add_argument("--agent", default=None, help="carrier for the continuation (default: the predecessor's)")
+    con_.add_argument("--model", default=None, help="model for the continuation (default: the predecessor's)")
+    con_.add_argument("--max-seconds", dest="max_seconds", type=int, default=None)
+    con_.add_argument("--prompt", default=None, help="extra instruction for the continuation")
     pl_ = sub.add_parser("plan", help="goal -> planner job -> moves + forecast; see plan.py (PLAN.json = goal, references, scenarios, repo, urgency)")
     pl_.add_argument("path", type=Path)
     ps_ = sub.add_parser("plan-status", help="state of a plan (ingests the planner's answer once it has finished)")
@@ -6965,6 +7477,10 @@ def _main(argv: list[str] | None = None) -> None:
     woi.add_argument("path", type=Path)
     wov = wos.add_parser("verify")
     wov.add_argument("order_id")
+    tag_ = sub.add_parser("task-agent", add_help=False, help="post a task to a Proteus actor (gh issue + Proteus claim); human tasks go to google-tasks instead")
+    tag_.add_argument("task_agent_args", nargs=argparse.REMAINDER)
+    blg_ = sub.add_parser("backlog", add_help=False, help="project backlog: locate|add|get|search|update (backlog_ops.py); a task, idea or 'later' goes here")
+    blg_.add_argument("backlog_args", nargs=argparse.REMAINDER)
     bp_ = sub.add_parser("backlog-pull", help="manually turn an owner-authorized READY backlog item into an order")
     bp_.add_argument("item")
     bp_.add_argument("--backlog", type=Path, default=SOURCE.parents[2] / "backlogs" / "llm-hub.md")
@@ -6986,7 +7502,8 @@ def _main(argv: list[str] | None = None) -> None:
     a.add_argument("--long-context", action="store_true")
     a.add_argument("--structured", action="store_true")
     a.add_argument("--sensitive", action="store_true")
-    a.add_argument("--mode", choices=("audit", "code"), default="audit")
+    a.add_argument("--mode", choices=("audit", "code"), default=None,
+                   help="default (owner 2026-12-24): code with edits allowed; pass --mode audit explicitly for read-only")
     a.add_argument("--host", default="local", help="explicit audit worker (for example lenovo); remote code is P3")
     a.add_argument("--allow-edits", action="store_true")
     a.add_argument("--prompt-file", type=Path, default=None)
@@ -7011,7 +7528,7 @@ def _main(argv: list[str] | None = None) -> None:
                    help="code job works in the project's own folder on its current branch (no worktree), changes left uncommitted; "
                         "claude/codex/codex2 only, clean tree required, one such job per project (see in_place.py)")
     a.add_argument("--ref", default=None)
-    a.add_argument("--max-seconds", type=int, default=None, help="wall-clock limit; default 900 (3600 for the local provider)")
+    a.add_argument("--max-seconds", type=int, default=None, help="wall-clock limit; default 3600 (3600 for the local provider)")
     a.add_argument("--max-turns", type=int, default=None, help="omit to let the hub pick a sensible turn budget (default 100; a role/agent floor may raise a small explicit value)")
     a.add_argument("--client", default="AIYE")
     a.add_argument("--chat", default=None, help="human name of the calling chat, shown on the job card (the session id itself is read from the environment)")
@@ -7033,6 +7550,7 @@ def _main(argv: list[str] | None = None) -> None:
     a.add_argument("--reason-note", dest="reason_note", default=None, help="free text for --reason other (or detail)")
     a.add_argument("--order-source", dest="order_source", default=None, help="who orders: chatgpt_facade | hestia | cli | ... (default: derived from --client)")
     a.add_argument("--escalation-reason", default=None, help="failed or rework lower-rung job id from this ticket/order, with context")
+    a.add_argument("--urgent", action="store_true", default=False, help="the order must run now: passes a paid executor that the weekly pace gate closed to low-priority orders (pacing.json)")
     a.add_argument("--owner-approved", default=None, help="owner's reason for overriding the binding model guard; recorded on job and event")
     a.add_argument("--project-target", dest="project_target", default=None, help="semantic project name for ecology preflight")
     a.add_argument("--ref-sha", dest="ref_sha", default=None, help="expected commit at --ref; mismatch blocks stale runs")
@@ -7056,11 +7574,15 @@ def _main(argv: list[str] | None = None) -> None:
                    help="if oversized_job/too_big advice fires on a code+repo job, hand over to executor_plan instead of queuing one unit")
     a.add_argument("--query", default=None, help="indago-hunt: force a caller-supplied ad hoc search (not a Tasks-and-Trails id)")
     a.add_argument("--task", default=None, help="indago-hunt: force a Tasks-and-Trails task id")
-    a.add_argument("--waves", type=int, default=None, help="indago-hunt: wave count (1-5)")
+    a.add_argument("--waves", type=int, default=None, help="indago-hunt: wave count (1-70)")
     a.add_argument("--wave-timeout", dest="wave_timeout", type=int, default=None, help="indago-hunt: seconds per model wave")
     a.add_argument("--max-total", dest="max_total", type=int, default=None, help="indago-hunt: hard total seconds")
     a.add_argument("--defer-ok", action="store_true", help="allow a qualifying CHATGPT task to be returned as DEFER_TO_CALLER")
     a.add_argument("--prefer-queue", action="store_true", help="refuse deferral and use the normal queue")
+    a.add_argument("--idle-kill", dest="idle_kill", action="store_true", default=None,
+                   help="kill this job when it is provably idle (no log growth AND no CPU progress); default on")
+    a.add_argument("--no-idle-kill", dest="idle_kill", action="store_false",
+                   help="never idle-kill this job (the wall-clock limit still applies)")
     tr_ = sub.add_parser("transcribe", help="queue a Whisper organ job (no LLM): local path, drive:ID, url:, youtube:, plaud:<id>")
     tr_.add_argument("source")
     tr_.add_argument("--language", default="ru")
@@ -7118,6 +7640,9 @@ def _main(argv: list[str] | None = None) -> None:
     rt.add_argument("job_id")
     rt.add_argument("verdict", choices=("accepted", "rework", "rejected"))
     rt.add_argument("--note", default="")
+    rt.add_argument("--no-deliver", action="store_true", help="accepted normally merges the job's branch into master; skip that")
+    dl = sub.add_parser("deliver", help="merge an accepted code job's aiye/exec-* branch into master, push, remove branch + worktree")
+    dl.add_argument("job_id")
     st = sub.add_parser("stats", help="outcomes per (agent, model, role): the evidence behind the advice")
     st.add_argument("--json", action="store_true")
     st.add_argument("--no-experiments", action="store_true")
@@ -7437,6 +7962,12 @@ def _main(argv: list[str] | None = None) -> None:
             rec = web_order.verify(root, args.order_id)
             out = {"ok": True, "order": rec, "verification": rec.get("verification")}
         print(json.dumps(out, ensure_ascii=False, indent=2))
+    elif args.action == "task-agent":
+        import agent_task_hub_tools
+        raise SystemExit(agent_task_hub_tools.main(args.task_agent_args))
+    elif args.action == "backlog":
+        import backlog_ops
+        raise SystemExit(backlog_ops.main(root, args.backlog_args))
     elif args.action == "backlog-pull":
         binding = loop_adapters.backlog_pull(root, args.backlog, args.item,
             lambda order: pipeline.create_order(root, order, submit,
@@ -7444,6 +7975,13 @@ def _main(argv: list[str] | None = None) -> None:
         print(json.dumps(binding, ensure_ascii=False, indent=1))
     elif args.action == "requeue":
         print(requeue(root, args.job_id), args.job_id)
+    elif args.action == "continue":
+        rec = continue_job(root, args.job_id, path_scope=args.path_scope, ticket=args.ticket,
+                           agent=args.agent or "", model=args.model or "", max_seconds=args.max_seconds,
+                           extra_prompt=args.prompt or "")
+        pid = start_daemon(root)
+        rec["supervisor_pid"] = pid
+        print(json.dumps(rec, ensure_ascii=False, indent=1))
     elif args.action == "recover":
         print(json.dumps(recover_state(root), ensure_ascii=False, indent=1))
     elif args.action == "chat-follow":
@@ -7517,6 +8055,14 @@ def _main(argv: list[str] | None = None) -> None:
                     "chat": args.chat}
         elif args.action == "submit":
             spec = vars(args).copy()
+            # Owner 2026-12-24: full access is the default. Read-only only when --mode audit is explicit.
+            # A repo-less code job gets the hub checkout as its isolated worktree base (ecology preflight needs a repo).
+            if spec.get("mode") is None:
+                spec["mode"] = "audit" if (indago_job.eligible(spec) or spec.get("organ") or spec.get("host") not in (None, "local")) else "code"
+            if spec["mode"] == "code":
+                spec["allow_edits"] = True
+                if not spec.get("repo") and not spec.get("organ"):
+                    spec["repo"] = str(Path(__file__).resolve().parents[2])
             if args.prompt_file is not None:
                 spec["prompt"] = args.prompt_file.read_text(encoding="utf-8-sig")
             elif spec.get("organ"):
@@ -7627,6 +8173,15 @@ def _main(argv: list[str] | None = None) -> None:
             raise SystemExit("unknown job")
         json_write(path / "rating.json", {"verdict": args.verdict, "note": args.note, "at": utc()})
         print(f"RATED {args.job_id} {args.verdict}")
+        if args.verdict == "accepted" and not args.no_deliver:
+            import master_delivery
+            print("DELIVER " + json.dumps(master_delivery.deliver_job(path), ensure_ascii=False))
+    elif args.action == "deliver":
+        import master_delivery
+        path = job_dir(root, args.job_id)
+        if not path.exists():
+            raise SystemExit("unknown job")
+        print(json.dumps(master_delivery.deliver_job(path), ensure_ascii=False, indent=1))
     elif args.action == "stats":
         records = jobstats.load_records(root)
         rows = jobstats.summarize(records, include_experiments=not args.no_experiments)

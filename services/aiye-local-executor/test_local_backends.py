@@ -1,4 +1,6 @@
 import test_support  # noqa: F401  hermetic AIYE_* env; must stay the first import
+import contextlib
+import json
 import unittest
 from unittest.mock import patch
 
@@ -58,6 +60,41 @@ class BackendRoutingTests(unittest.TestCase):
         rows = lb.listing()
         self.assertEqual({r["backend"] for r in rows}, {"llama-server", "llama-oneshot", "torch", "ollama", "BLOCKED"} | ({"file-only"} & {r["backend"] for r in rows}))
         self.assertIn("inkling-2-mini", [r["model"] for r in rows])
+
+    def test_the_resident_call_holds_a_lease_so_the_model_survives_the_shorter_idle_window(self):
+        import local_llm
+        held = {"now": 0, "peak": 0}
+
+        @contextlib.contextmanager
+        def fake_lease(*args, **kwargs):
+            held["now"] += 1
+            held["peak"] = max(held["peak"], held["now"])
+            try:
+                yield
+            finally:
+                held["now"] -= 1
+
+        class _Resp:
+            def __init__(self, body):
+                self._body = body
+
+            def read(self):
+                return json.dumps(self._body).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        body = {"usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                "choices": [{"message": {"content": "answer"}}]}
+        with patch.object(local_llm, "lease", fake_lease), patch.object(local_llm, "ensure_up", return_value=False), \
+                patch("urllib.request.urlopen", return_value=_Resp(body)):
+            answer, _usage = lb.call_with_usage("local/qwen4-35b-a3b", "hi")
+        self.assertEqual(answer, "answer")
+        self.assertEqual(held["peak"], 1)          # the lease is held for the whole call
+        self.assertEqual(held["now"], 0)           # and released after it
 
 
 if __name__ == "__main__":

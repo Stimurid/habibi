@@ -9,6 +9,7 @@ from __future__ import annotations
 
 HANDSHAKE = (
     "AIYE HUB - READ THIS FIRST. Give the agents GOALS, not tasks. "
+    "For live AORUS interfaces the catalog provides executor_computer_use (Windows, HYDRA tabs, isolated visual sessions). "
     "State what must be TRUE at the end (the outcome), why it matters, what 'done' means (acceptance checks) and where to look (references); "
     "then trust the agent to plan and do the whole unit: one order may be an entire feature, a module, a refactor with its tests - not one function. "
     "Do not pre-chew the work into steps, do not dictate files and lines unless they are a constraint, do not poll or supervise each step. "

@@ -1,0 +1,30 @@
+{
+  "schema": "AIYE_HUB_TREASURER_CONFIG_v1",
+  "background_classes": ["AIYE_EVOLUTION"],
+  "safety_exempt_clients": ["CLAUDE_CODE", "CHATGPT", "HESTIA"],
+  "burn": {
+    "lookback_days": 7,
+    "multiplier": 3.0,
+    "floor_tokens_per_hour": 300000
+  },
+  "pause": {
+    "ttl_hours": 2,
+    "max_repauses": 2
+  },
+  "blind_accounting": {
+    "window_hours": 6,
+    "known_blind_clients": ["claude", "cursor"]
+  },
+  "duplicates": {
+    "window_minutes": 10
+  },
+  "exhausted_repairs": {
+    "window_hours": 24
+  },
+  "watcher_cost": {
+    "max_tick_seconds": 5.0
+  },
+  "digest": {
+    "every_hours": 24
+  }
+}

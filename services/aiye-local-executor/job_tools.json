@@ -2,6 +2,16 @@
   "schema": "AIYE_JOB_TOOLS_v1",
   "about": "MCP servers the hub attaches to job agents (claude, codex, codex2, cursor, opencode family), the same set whichever agent runs the job. Code: job_tools.py. attach=auto: attached when the job text matches 'mention' (drive: drive_tools.wanted); attach=flag: only when the job asks for it (tools=[...]). 'openclaw' takes command/args/env from ~/.openclaw/openclaw.json (one source with OpenClaw); fields here override. env_audit is added in audit jobs. tools_deny is removed in every job (cursor cannot filter tools: there the whole server is attached). modes: job modes that may get the server. type=http servers are not MCP: the agent gets only the usage text (it calls the local URL itself) and the hub attaches them only while 'health' answers. The full list of tools on AORUS (with candidates) is tool_inventory.json.",
   "servers": {
+    "computer-use": {
+      "description": "Read-only live AORUS window measurements and control roles by application name.",
+      "command": "{python}",
+      "args": ["{services}/aiye-local-executor/computer_use/job_server.py"],
+      "env": {"PYTHONUTF8": "1"},
+      "attach": "auto",
+      "mention": "(?:AORUS|Windows|рабочем столе|desktop).{0,160}(?:окн|окон|window|интерфейс)|(?:окн|окон|window|интерфейс).{0,160}(?:AORUS|Windows|рабочем столе|desktop)",
+      "access": "read-only window geometry and UIA role counts",
+      "modes": ["audit", "code"]
+    },
     "drive": {
       "description": "Google Drive: drive_search, drive_get, drive_list_folder, drive_read, drive_download; edit tools in code jobs",
       "command": "{python}",

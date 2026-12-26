@@ -90,6 +90,8 @@ def backfill(root: Path) -> dict[str, int]:
     Jobs without a matching folder stay untouched. Running twice adds nothing.
     """
     receipts = ledger = 0
+    from aorus_llm import budget
+    recorded: dict[str, set[str]] = {}     # provider -> refs in the ledger, read once: this used to rescan the whole ledger for every row
     for row in read_rows(root):
         job_id = row.get("job")
         if not job_id:
@@ -111,7 +113,12 @@ def backfill(root: Path) -> dict[str, int]:
                 _write_json(receipt_path, receipt)
                 receipts += 1
         agent = str(row.get("agent") or "")
+        if agent not in recorded:
+            recorded[agent] = {e.get("ref") for e in budget.events(agent) if e.get("type") == "usage"} if agent else set()
+        if str(job_id) in recorded[agent]:
+            continue
         if record_once(agent, total_tokens(row), str(job_id), source="direct_usage",
                        model=str(row.get("model") or ""), seconds=float(row.get("seconds") or 0)):
             ledger += 1
+            recorded[agent].add(str(job_id))
     return {"receipts": receipts, "ledger": ledger}

@@ -140,6 +140,24 @@ def home_for(key: str) -> Path:
 
 
 def read(key: str, timeout: float = 20) -> tuple[dict, str]:
+    """Quota snapshot; an expired access token is refreshed by the CLI once and the read repeated.
+
+    `account/rateLimits/read` answers 401 token_expired without refreshing by itself (2026-12-23, Codex 2: the panel
+    said "sign-in expired" while an ordinary `codex exec` in the same home refreshed and worked).
+    """
+    try:
+        return _read_once(key, timeout, refresh=False)
+    except CodexUsageError as exc:
+        if exc.code != "AUTH_EXPIRED":
+            raise
+        expired = exc
+    try:
+        return _read_once(key, timeout, refresh=True)
+    except (CodexUsageError, TimeoutError):
+        raise expired from None  # the refresh did not help: the owner has to sign in again
+
+
+def _read_once(key: str, timeout: float, refresh: bool) -> tuple[dict, str]:
     """Return a quota snapshot and the UTC receipt time of the CLI response.
 
     The protocol has no provider timestamp. Receipt time is the measurement
@@ -157,6 +175,7 @@ def read(key: str, timeout: float = 20) -> tuple[dict, str]:
                             env={**os.environ, "CODEX_HOME": str(home)},
                             creationflags=NO_WINDOW | (CREATE_SUSPENDED if os.name == "nt" else 0))
     job = None
+    refreshed = threading.Event()
     replies: queue.Queue[tuple[dict, str]] = queue.Queue()
 
     def receive() -> None:
@@ -165,9 +184,13 @@ def read(key: str, timeout: float = 20) -> tuple[dict, str]:
                 msg = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(msg, dict) and msg.get("id") == 3:
+                refreshed.set()
+                continue
             if isinstance(msg, dict) and msg.get("id") == 2:
                 replies.put((msg, datetime.now(timezone.utc).isoformat(timespec="seconds")))
                 return
+        refreshed.set()  # EOF: never leave the sender waiting
         replies.put(({"error": "no usage response"}, datetime.now(timezone.utc).isoformat(timespec="seconds")))
 
     try:
@@ -179,10 +202,13 @@ def read(key: str, timeout: float = 20) -> tuple[dict, str]:
         for message in (
             {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "aiye-limits-reader", "version": "1"}}},
             {"method": "initialized", "params": {}},
+            *([{"id": 3, "method": "account/read", "params": {"refreshToken": True}}] if refresh else []),
             {"id": 2, "method": "account/rateLimits/read", "params": {"excludeResetCreditDetails": True}},
         ):
             proc.stdin.write(json.dumps(message) + "\n")
             proc.stdin.flush()
+            if message.get("id") == 3 and not refreshed.wait(timeout):
+                raise TimeoutError("Codex app-server token refresh timed out")
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:

@@ -1,3 +1,5 @@
+> **ИСТОРИЧЕСКИЙ ДОКУМЕНТ, не инструкция.** Модели и команды ниже сняты; действующее — `services/aiye-local-executor/local_backends.py --list`.
+
 ---
 id: TASK-01
 title: Переписать router-shadow.ps1 и run-task.ps1 чтобы они маршрутизировали через aorus_llm shell

@@ -224,6 +224,24 @@ class HostProcsTest(unittest.TestCase):
         hp.proc_send(pid, "TOPSECRETWORD")
         self.assertNotIn("TOPSECRETWORD", hr.AUDIT_PATH.read_text(encoding="utf-8"))
 
+    def test_the_default_ttl_is_six_hours(self):
+        """Owner 2026-12-22 (audit H6/K15): the default TTL was 2 h and killed long commands without his command."""
+        self.assertEqual(hp.DEFAULT_TTL, 21600)
+        self.assertEqual(hp.MAX_TTL, 21600)
+        self.assertEqual(hp.MAX_TOTAL_LIFETIME, 86400)
+
+    def test_a_process_started_without_a_ttl_lives_six_hours(self):
+        r = hp.proc_start("aorustim", "Start-Sleep 300")
+        self.assertTrue(r["ok"], r)
+        self.started.append(r["proc_id"])
+        self.assertEqual(r["expires_in_s"], hp.DEFAULT_TTL)
+
+    def test_the_docstring_agrees_with_the_limits(self):
+        doc = hp.__doc__ or ""
+        self.assertIn("ttl 6 h by default", doc)
+        self.assertIn("32 concurrent processes", doc)
+        self.assertNotIn("ttl 2 h by default", doc)
+
 
 if __name__ == "__main__":
     unittest.main()

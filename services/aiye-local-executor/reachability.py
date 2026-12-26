@@ -20,10 +20,13 @@ from typing import Any
 from urllib.parse import urlparse
 
 FILE = "reachability.json"
-PROBE_EVERY_OK = 60      # cached; routing never waits for a network call
-PROBE_EVERY_DOWN = 60
+# Owner 2026-12-26 (audit 2 group 1): no minute-by-minute polling of healthy servers. A server that answered is looked at every half hour; a job that
+# dies on a provider already asks check_now (executor.finalize), so a fall is learned from the failure, not from the clock. A server judged down is
+# looked at every 5 minutes (must stay below STALE_AFTER, or the reading is forgotten) so its return puts it back into routing.
+PROBE_EVERY_OK = 1800    # cached; routing never waits for a network call
+PROBE_EVERY_DOWN = 300
 STALE_AFTER = 900         # a reading older than this is ignored (the supervisor that wrote it is gone): assume reachable, do not block on old news
-TIMEOUT = 0.5
+TIMEOUT = 3.0             # 2026-12-20: via the VPN a TCP connect takes 0.3-1.4 s, 0.5 s flagged healthy servers (openrouter, tyumgu proxy) as down; probes run in background threads, routing never waits
 
 
 def enabled() -> bool:
@@ -38,7 +41,10 @@ def endpoints() -> dict[str, str]:
     import tyumgu_proxy
     local = os.environ.get("AIYE_LOCAL_LLM_URL", "http://127.0.0.1:8089/v1").rsplit("/v1", 1)[0]     # llama.cpp on this machine: down = not routable
     eps = {"tyumgu": tyumgu_proxy.UPSTREAM, "openrouter": "https://openrouter.ai", "local": local,
-           "gemini_web": os.environ.get("AIYE_GEMINI_WEB_URL") or "http://127.0.0.1:47313"}     # chat_dom Gemini endpoint: down (not started / not logged in) = not routable
+           "gemini_web": os.environ.get("AIYE_GEMINI_WEB_URL") or "http://127.0.0.1:47313",
+           "deepseek_web": os.environ.get("AIYE_DEEPSEEK_WEB_URL") or "http://127.0.0.1:47311",      # chat_dom DeepSeek / Qwen endpoints, same rule
+           "qwen_web": os.environ.get("AIYE_QWEN_WEB_URL") or "http://127.0.0.1:47312",
+           "zai_web": os.environ.get("AIYE_ZAI_WEB_URL") or "http://127.0.0.1:47314"}     # chat_dom Gemini endpoint: down (not started / not logged in) = not routable
     import local_llm
     if local_llm.autostart_enabled():
         del eps["local"]            # the hub loads this server on demand: "does not answer" is its normal idle state, not an outage

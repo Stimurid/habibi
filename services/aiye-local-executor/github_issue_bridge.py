@@ -157,8 +157,8 @@ def decode_request(issue: dict[str, Any], config: dict[str, Any]) -> tuple[dict[
     purpose = _check_length(req.get("purpose", ""), 240, "PURPOSE")
     ticket = _check_length(req.get("ticket", ""), 80, "TICKET")
     target = _check_length(req.get("project_target", ""), 120, "TARGET")
-    secs, turns = req.get("max_seconds", 900), req.get("max_turns", 8)
-    if type(secs) is not int or not 20 <= secs <= 7200:
+    secs, turns = req.get("max_seconds", 3600), req.get("max_turns", 8)
+    if type(secs) is not int or not 20 <= secs <= 14400:
         raise BridgeBlocked("REQUEST_DURATION_INVALID")
     if type(turns) is not int or not 1 <= turns <= 80:
         raise BridgeBlocked("REQUEST_TURNS_INVALID")

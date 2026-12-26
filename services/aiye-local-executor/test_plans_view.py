@@ -149,6 +149,32 @@ class PlansViewTests(unittest.TestCase):
         self.assertTrue(all(not r["needs_decision"] for r in result["rows"]))
         self.assertEqual(result["pending"], 1)
 
+    def test_settled_order_is_worked_out_again_on_file_change_or_after_a_day_only(self):
+        # owner 2026-12-25: nothing about a finished order changes by itself: no 8-minute re-check, one a day at most
+        self._order(verdict="READY_FOR_HUMAN_ACCEPTANCE")
+        self._job("jx-author", "SUCCEEDED", "COMMITTED_BY_HUB")
+        first = pv.view(self.root)["rows"][0]
+        self.assertEqual(len(pv._ORDER_ROWS[str(self.root)]), 1, "an old order with only finished steps is remembered")
+        self._job("jx-author", "RUNNING")                       # the job file moves, the order file does not
+        for _ in range(60):                                      # far more passes than the old 20-snapshot re-check
+            self.assertEqual(pv.view(self.root)["rows"][0]["label"], first["label"])
+        real = pv.time.time
+        try:
+            pv.time.time = lambda: real() + pv.RECHECK_SECONDS + 5
+            self.assertEqual(pv.view(self.root)["rows"][0]["label"], pv._order_label("RUNNING"))
+        finally:
+            pv.time.time = real
+
+    def test_settled_order_file_change_is_seen_at_once(self):
+        self._order(verdict="READY_FOR_HUMAN_ACCEPTANCE")
+        self._job("jx-author", "SUCCEEDED", "COMMITTED_BY_HUB")
+        self.assertEqual(pv.view(self.root)["rows"][0]["ticket"], "O-1")
+        path = self.root / "orders" / "od-abc123def456.json"
+        rec = json.loads(path.read_text(encoding="utf-8"))
+        rec["ticket"] = "O-2-changed"
+        path.write_text(json.dumps(rec), encoding="utf-8")
+        self.assertEqual(pv.view(self.root)["rows"][0]["ticket"], "O-2-changed")
+
 
 if __name__ == "__main__":
     unittest.main()

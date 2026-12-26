@@ -108,6 +108,81 @@ class StallTests(unittest.TestCase):
             stop.set()
 
 
+class OrderHoldConfigTests(unittest.TestCase):
+    """The order_hold mode is a config key of this file, but it is NOT part of the stall/ceiling rules (owner 2026-12-22)."""
+
+    def test_the_order_hold_mode_defaults_to_warn(self):
+        self.assertEqual(cap.DEFAULTS["order_hold_mode"], "warn")
+
+    def test_the_mode_does_not_move_the_stall_or_the_ceiling(self):
+        for mode in ("warn", "hold"):
+            cfg = {**cap.DEFAULTS, "enabled": True, "max_tokens": 1_500_000, "stall_tokens": 400_000, "order_hold_mode": mode}
+            self.assertEqual(cap.ceiling(cfg, {"role": "implement"}), 1_500_000)
+            self.assertEqual(cap.ceiling(cfg, {"role": "review"}), 1_500_000)
+            self.assertEqual(cap.stall_limit(cfg, {"mode": "code", "role": "implement"}), 400_000)
+            self.assertIsNone(cap.stall_limit(cfg, {"mode": "audit", "role": "implement"}))
+            self.assertIsNone(cap.stall_limit(cfg, {"mode": "code", "role": "analyze"}))
+
+    def test_the_config_file_may_choose_the_mode(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "job_token_cap.json").write_text(json.dumps({"enabled": True, "order_hold_mode": "hold"}), encoding="utf-8")
+            self.assertEqual(cap.config(root)["order_hold_mode"], "hold")
+
+
+class ExemptAgentsTests(unittest.TestCase):
+    """Owner 2026-12-26: free executors (tyumgu, mai, openrouter, local, web chats) get no ceiling, no stall rule and no order hold;
+    paid ones keep them. The match is the order's LOGICAL agent, not the opencode binary that tyumgu/mai are launched through."""
+    CFG = {**cap.DEFAULTS, "enabled": True, "max_tokens": 1_500_000, "stall_tokens": 400_000}
+
+    def test_free_agents_have_no_ceiling_and_no_stall(self):
+        for agent in ("tyumgu", "mai", "openrouter", "local", "gemini_web", "deepseek_web", "qwen_web", "zai_web", "TyumGU"):
+            spec = {"agent": agent, "mode": "code", "role": "implement", "max_job_tokens": 9000}
+            self.assertIsNone(cap.ceiling(self.CFG, spec), agent)
+            self.assertIsNone(cap.stall_limit(self.CFG, spec), agent)
+
+    def test_the_shumpa_case_review_on_tyumgu(self):
+        spec = {"agent": "tyumgu", "mode": "code", "role": "review"}
+        self.assertIsNone(cap.ceiling(self.CFG, spec))
+
+    def test_paid_agents_keep_the_ceiling_and_the_stall_rule(self):
+        for agent in ("opencode", "claude", "codex", "codex2", "cursor", "anthropic"):
+            self.assertEqual(cap.ceiling(self.CFG, {"agent": agent, "role": "implement"}), 1_500_000, agent)
+            self.assertEqual(cap.stall_limit(self.CFG, {"agent": agent, "mode": "code", "role": "implement"}), 400_000, agent)
+
+    def test_the_list_is_config_not_a_constant(self):
+        cfg = {**self.CFG, "exempt_agents": ["claude"]}
+        self.assertIsNone(cap.ceiling(cfg, {"agent": "claude", "role": "implement"}))
+        self.assertEqual(cap.ceiling(cfg, {"agent": "tyumgu", "role": "implement"}), 1_500_000)
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "job_token_cap.json").write_text(json.dumps({"enabled": True, "exempt_agents": ["mai"]}), encoding="utf-8")
+            self.assertTrue(cap.exempt(cap.config(Path(d)), {"agent": "mai"}))
+            self.assertFalse(cap.exempt(cap.config(Path(d)), {"agent": "tyumgu"}))
+
+    def test_no_watcher_for_an_exempt_agent_and_one_for_paid_opencode(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "job_token_cap.json").write_text(json.dumps({"enabled": True, "max_tokens": 1_500_000, "stall_tokens": 400_000}), encoding="utf-8")
+            self.assertIsNone(cap.start(root, root, {"agent": "tyumgu", "mode": "code", "role": "review"}, d))
+            stop = cap.start(root, root, {"agent": "opencode", "mode": "code", "role": "implement"}, d)
+            self.assertIsNotNone(stop)
+            stop.set()
+
+    def test_order_hold_skips_exempt_agents_but_holds_paid_ones(self):
+        import order_hold
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            put = lambda path, v: (path.parent.mkdir(parents=True, exist_ok=True), path.write_text(json.dumps(v), encoding="utf-8"))
+            put(root / "job_token_cap.json", {"enabled": True, "order_hold_tokens": 1_000_000, "order_hold_mode": "hold"})
+            oid = "od-123456789abc"
+            put(root / "jobs" / "jx-aaaaaaaaaaaa" / "spec.json", {"order_id": oid, "agent": "opencode"})
+            put(root / "jobs" / "jx-aaaaaaaaaaaa" / "receipt.json", {"tokens": {"input": 900_000, "output": 600_000, "cache": 0, "source": "measured"}})
+            self.assertIsNone(order_hold.check(root, {"order_id": oid, "agent": "tyumgu"}))
+            self.assertIsNone(order_hold.check(root, {"order_id": oid, "agent": "mai"}))
+            self.assertIsNotNone(order_hold.check(root, {"order_id": oid, "agent": "opencode"}))
+
+
 class FingerprintTests(unittest.TestCase):
     def test_fingerprint_follows_tracked_and_untracked_edits(self):
         with tempfile.TemporaryDirectory() as d:

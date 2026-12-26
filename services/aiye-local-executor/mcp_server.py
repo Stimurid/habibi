@@ -27,6 +27,151 @@ TAIL_CHARS = 6000
 
 mcp = MCPServer("aiye-executor", instructions=handshake.HANDSHAKE)
 
+# Windows UIA capability, native Hub interface (the facade imports this file afresh).
+# Owned probes stay scoped to disposable windows. Live operations are separate.
+from computer_use.mcp_adapter import (  # noqa: E402
+    real_uia_owned_window_action as _owned_wpf_action,
+    computer_use_health as _owned_uia_health,
+)
+from computer_use.owned_window import probe as _owned_readonly_probe  # noqa: E402
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+def executor_computer_use_health() -> dict[str, Any]:
+    """Read the live computer-use adapter status and its current scope."""
+    info = _owned_uia_health()
+    info["constraints"]["production_registration"] = True
+    info["scope"] = "disposable_owned_test_window_only"
+    return {"status": "registered", "owned_probes": info, "scope": "addressed_windows_and_web", "entry": "executor_computer_use",
+            "operations": ["auto", "isolated_start", "visual_windows", "visual", "visual_click", "range", "expand", "scroll", "windows", "inspect", "bounds", "place", "set", "toggle", "invoke",
+                           "hydra", "tabs", "tab_css", "tab_dom", "tab_status", "tab_projects", "tab_move", "tab_rename", "tab_result", "dom", "api", "host_exec"],
+            "dom_session": "dom: fresh Chromium; tab_dom: existing HYDRA chat DOM", "physical_input": False}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True))
+def executor_computer_use(op: str = "auto", args: dict[str, Any] | None = None) -> dict[str, Any]:
+    """AORUS. Default auto selects API, HYDRA DOM, Chromium, UIA or isolated visual by target.
+    args: action (default inspect), order_id/job_id/swarm_id for status, address+selector for
+    live browser, url+steps for fresh browser, app+pid+hwnd and key or automation_id for Windows.
+    For shared work attach swarm_parent. No automatic retry of writes.
+    windows(app optional), inspect(app,pid,hwnd,labels=false).
+    Same target + key for set(value), toggle(value On/Off), invoke(expect_id newly appearing).
+    bounds(app,pid,hwnd) returns [left,top,width,height]. place requires same target,
+    previous and bounds arrays, uses SWP_NOACTIVATE. Set requires a string.
+    Open background windows support UIA set/range/expand/scroll(value vertical percent)/toggle/invoke
+    with automatic focus disabled. Inspect focus_unchanged and foreground_events.
+    For custom-drawn controls use visual_windows(session,pid) then visual(session,pid,hwnd,crop optional [l,t,r,b])
+    returns PNG base64, target DPI client size and frame. Scale preview coordinates by size/preview_size. visual_click(session,pid,hwnd,frame,x,y,
+    expect optional [x,y,r,g,b]) needs full_frame if cropped. Verify changed pixels before retry.
+    isolated_start(exe,argv=[]) launches a new desktop instance. Pass returned session to
+    windows(app,title optional), inspect and actions. Isolated UIA supports set, range(number),
+    expand(value Expanded/Collapsed), toggle and invoke. Only use apps with independent instances.
+    UIA providers may activate windows. Never retry ambiguous outcomes blindly.
+    hydra({}) checks bridge, tabs(query,limit) reads HYDRA registry.
+    tab_css(address,selector,action=count/read/scroll(top)/click(appears)/fill(previous,value)/dismiss(menu))
+    uses the existing chat tab: background, or in an unfocused window. Never open a browser window for this. For PENDING use tab_result(delivery_id).
+    tab_dom(address,turns=1) reads existing authenticated HYDRA chat DOM only, no archive.
+    ChatGPT: tab_projects(address), tab_move(address,target={projectName or none:true}),
+    tab_rename(address,title). Background only. Move/rename preview unless confirm=true
+    and preview_id matches a completed preview for this exact operation.
+    tab_status(address) gets live state. For PENDING use tab_result(delivery_id), never resubmit.
+    dom(url,steps) uses fresh Chromium, steps have selector and op read/fill(value)/click(appears).
+    api(method=tab,address or method=health); host_exec(host,command,idempotency_key)
+    uses existing executor_host_exec restrictions and receipts.
+    """
+    args = args or {}
+    if op == "auto":
+        from computer_use.router import automatic
+        return automatic(args, executor_computer_use, executor_order_status, executor_status,
+                         executor_swarm_status)
+    if op == "tab_css":
+        cid = _tabs.parse_chat(args["address"])
+        if not cid or args.get("action") not in ("count", "read", "scroll", "click", "fill", "dismiss", "roundtrip"):
+            return {"ok": False, "error": "invalid chat or action"}
+        profile, why = _tabs._profile_for(ROOT, [cid], _tabs.fetch_local, None)
+        if not profile:
+            return {"ok": False, "error": why}
+        payload = _tabs.browser_refs.wire(cid)
+        for key in ("selector", "action", "top", "appears", "previous", "value"):
+            if key in args:
+                payload[key] = args[key]
+        return _tabs._uzda(ROOT, profile["client_id"], "tab_dom", payload, _tabs._bridge_call, 1)
+    if op in ("tab_projects", "tab_move", "tab_rename"):
+        cid = _tabs.parse_chat(args["address"])
+        if not cid or _tabs.browser_refs.target(cid)[0] != "chatgpt":
+            return {"ok": False, "error": "ChatGPT address required"}
+        profile, why = _tabs._profile_for(ROOT, [cid], _tabs.fetch_local, None)
+        if not profile:
+            return {"ok": False, "error": why}
+        payload = {"conversationId": _tabs.browser_refs.target(cid)[1]}
+        if op == "tab_move":
+            target = args.get("target")
+            if not (target == {"none": True} or (isinstance(target, dict)
+                    and set(target) == {"projectName"} and isinstance(target["projectName"], str)
+                    and 0 < len(target["projectName"].strip()) <= 200)):
+                return {"ok": False, "error": "exact projectName or none:true required"}
+            payload["target"] = target
+        if op == "tab_rename":
+            payload["title"] = args["title"]
+        address = _tabs.browser_refs.address(cid)
+        chat = _tabs.get_tab(ROOT, address, refresh_now=False).get("chat", {})
+        views = chat.get("presences", [])
+        if len(views) != 1 or views[0].get("active") is not False or views[0].get("discarded"):
+            return {"ok": False, "error": "one loaded background tab required"}
+        payload["confirm"] = False
+        if args.get("confirm") is True and op != "tab_projects":
+            preview_id = args.get("preview_id", "")
+            if not _tabs.DELIVERY_ID_RE.fullmatch(preview_id):
+                return {"ok": False, "error": "preview_id required"}
+            prior, _ = _tabs._delivery(_tabs._bridge_call, preview_id)
+            proof = prior.get("result") or {}
+            if (prior.get("status") != "DONE" or prior.get("clientId") != profile["client_id"]
+                    or prior.get("op") != "chat_" + op[4:] or prior.get("args") != payload
+                    or not proof.get("ok") or proof.get("preview") is not True):
+                return {"ok": False, "error": "preview does not match operation"}
+            if op == "tab_rename" and (not chat.get("title") or proof.get("from") != chat["title"]):
+                return {"ok": False, "error": "preview title differs from tab registry"}
+            payload["confirm"] = True
+        return _tabs._uzda(ROOT, profile["client_id"], "chat_" + op[4:], payload,
+                           _tabs._bridge_call, 1)
+    if op == "tab_result":
+        return _tabs.uzda_result(args["delivery_id"], root=ROOT)
+    if op in ("tab_dom", "tab_status"):
+        address = args["address"]
+        if op == "tab_status":
+            return _tabs.chat_control(ROOT, address, "status", wait_s=1)
+        return _tabs.chat_read(ROOT, address, turns=int(args.get("turns", 1)),
+                               wait_s=1, archive=None)
+    if op == "tabs":
+        return executor_tabs_list(query=args.get("query", ""), include_stale=False,
+                                  limit=min(100, max(1, int(args.get("limit", 10)))))
+    if op == "api":
+        if args.get("method") == "tab":
+            return executor_tabs_get(args["address"])
+        if args.get("method") == "health":
+            return executor_computer_use_health()
+        return {"ok": False, "error": "unsupported method"}
+    if op == "host_exec":
+        if not args.get("idempotency_key"):
+            return {"ok": False, "error": "idempotency_key required"}
+        return executor_host_exec(args["host"], args["command"], 10, args["idempotency_key"])
+    from computer_use.live import run
+    return run(op, args)
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+def executor_owned_window_uia_action(timeout_seconds: int = 15) -> dict[str, Any]:
+    """Execute real UIA InvokePattern and ValuePattern against a fresh disposable owned WPF HWND."""
+    return _owned_wpf_action(timeout_seconds)
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+def executor_owned_window_uia_probe(timeout_seconds: int = 15) -> dict[str, Any]:
+    """Read UIA only from a fresh disposable owned WinForms HWND."""
+    # The Hub caller explicitly invokes this bounded one-shot tool. It runs in a
+    # dedicated dispatcher process, so its local flag does not affect services.
+    import os
+    from unittest.mock import patch
+    with patch.dict(os.environ, {"AIYE_OWNED_UIA_PROBE_ENABLED": "1"}):
+        return _owned_readonly_probe(timeout_seconds)
+
 # Avito is a native Hub tool; each call gets an auditable order/receipt.
 from avito_hub_tools import avito_order as _avito_order, avito_order_status as _avito_order_status
 from avito_hub_tools import (
@@ -376,11 +521,60 @@ def executor_models() -> dict[str, Any]:
     return model_catalog.build(not_ready)
 
 
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+def executor_swarm_exchange(action: str = "list", route: str = "", brief: str = "", readers: list[str] | None = None,
+                            actor: str = "", card: str = "", decision: str = "", reason: str = "",
+                            acceptance: str = "", parent: str = "", project: str = "", key: str = "") -> dict[str, Any]:
+    """External/runtime work. publish(route=executor_...,brief,acceptance,readers=2-8 names) returns swarm_id.
+    For UI and browser tasks publish route=computer-use. Winner calls executor_computer_use
+    with args only for automatic selection and swarm_claim on the facade.
+    list(actor) finds invitations. respond(card,actor,decision=take/pass/ask/help,reason) within 300s.
+    For take supply your own random 32-character key. inspect(card) shows owner after votes.
+    Winner passes swarm_claim={card,actor,key} on the original facade tool once within 600s, with normal
+    arguments and permissions. Read its result normally. review(card,actor,decision=accept/reject,reason)
+    needs an independent reviewer and terminal evidence. Names are audit labels. Use only public briefs."""
+    import swarm_exchange
+    if route in ("computer-use","aiye_hub:computer-use"):
+        route = "executor_computer_use"
+    return swarm_exchange.exchange(ROOT,action,route,brief,readers,actor,card,decision,reason,
+                                   acceptance,parent,project,key)
+
+
+@mcp.tool()
+def executor_swarm_status(address: str = "", limit: int = 20) -> dict[str, Any]:
+    """Read a shared card and descendants by sw-ID, hub:jx-ID, projectd:op_id, delivery:ID or web:order_id.
+    Empty address lists recent sessions. On remote launches pass swarm_parent=sw-ID to attach a child.
+    No prompts, manuscripts or chat bodies are stored in the session index."""
+    import swarm_sessions
+    view = swarm_sessions.view(ROOT,address,limit)
+    if address:
+        for item in view.get("sessions", []):
+            refs = item.get("refs", [])
+            if address != item["id"] and address not in refs:
+                continue
+            target = next((x[6:] for x in refs if x.startswith("order:")), None)
+            if not target or item["route"] != "executor_order":
+                continue
+            try:
+                live = executor_computer_use(args={"action":"status","order_id":target})
+                if live.get("ok") and live.get("verdict"):
+                    item["indexed_state"] = item["state"]
+                    item["state"] = live["verdict"]
+                    item["live_route"] = live["computer_route"]
+                    item["step_states"] = {k:(v or {}).get("state") for k,v in live.get("steps",{}).items()}
+                else:
+                    item["live_error"] = live.get("error","status unavailable")
+            except Exception as exc:
+                item["live_error"] = type(exc).__name__
+            break
+    return view
+
+
 @mcp.tool()
 def executor_submit(prompt: str, agent: str = "auto", kind: str = "unknown", mode: str = "audit",
                     allow_edits: bool = False, repo: str = "", ref: str = "",
                     host: str = "local",
-                    max_seconds: int = 900, max_turns: int | None = None, purpose: str = "",
+                    max_seconds: int | None = None, max_turns: int | None = None, purpose: str = "",
                     model: str = "", fast_path: bool = False, long_context: bool = False,
                     structured: bool = False, sensitive: bool = False,
                     role: str = "", model_tier: str = "", extra_high: bool = False,
@@ -399,8 +593,26 @@ def executor_submit(prompt: str, agent: str = "auto", kind: str = "unknown", mod
                     reason: str = "", reason_note: str = "", own_share: str = "",
                     branch_exception_id: str = "", branch_requested_by: str = "", branch_work_id: str = "",
                     path_scope: list[str] | None = None,
-                    in_place: bool = False, worktree: bool = False) -> dict[str, Any]:
+                    in_place: bool = False, worktree: bool = False,
+                    waves: int | None = None, wave_timeout: int | None = None,
+                    max_total: int | None = None, hunt_case: dict[str, Any] | None = None,
+                    swarm_pool: list[str] | None = None, swarm_brief: str = "",
+                    escalation_reason: str = "", paid_ok: str = "", paid_review: str = "",
+                    urgent: bool = False) -> dict[str, Any]:
     """Queue a bounded job for a coding-agent CLI.
+    WEEKLY PACE GATE (owner 2026-12-26): a paid executor that burns its weekly window faster than the week allows (forecast > 105%) is closed to
+    LOW-PRIORITY orders (no explicit urgency, swarm, background): agent=auto avoids it, a named one is refused with PACED_BY_WEEKLY_FORECAST. To pass:
+    urgent=true, urgency=now|today, or escalation_reason. State: data.json `pacing`; details: CALLER_PROTOCOL.md "Weekly pace gate".
+    SWARM FREE LANE (owner 2026-12-26): a swarm order of a ChatGPT client (ticket SG26-/SCIGIT-/SWARM-...) that names a paid executor
+    (codex, codex2, claude, cursor, anthropic) is moved by the hub to agent=auto on the free executors; the reply advice
+    `swarm_free_lane` says so. To keep a paid executor pass paid_ok="<why>" or escalation_reason="<job id: what failed>"
+    (also sensitive/experiment). Swarm REVIEW: a free reviewer after a paid author is allowed (receipt review_quality); a paid reviewer only
+    when the owner's switch paid_review (swarm_lane.json) is on_demand and you pass paid_review="<why>" (or it is always). Details: CALLER_PROTOCOL.md "Swarm free lane".
+    Eligible auto audits and isolated code jobs publish a volunteer call before execution. Optional swarm_pool restricts it
+    to 2-4 ready providers. Only put material suitable for all readers in swarm_brief.
+
+    For kind=indago-hunt only, pass waves (1..70), wave_timeout (30..7200 seconds),
+    max_total (45..172800 seconds), and optional hunt_case with case_id and name.
 
     DEFAULT (owner 2026-12-07): a code job on an existing repo with agent claude/codex/codex2 works DIRECTLY in the project's own folder on its current
     branch when that folder is clean and free (no private worktree, no new branch); when it ends the hub COMMITS the work and, if the job SUCCEEDED and its
@@ -502,14 +714,36 @@ isolated worktree on branch aiye/exec-<id>, never merged or pushed. Returns job_
             "allow_commands": allow_commands or None,
             "expected_outputs": expected_outputs or None, "defer_ok": defer_ok, "prefer_queue": prefer_queue,
             "effort": effort or None, "required_artifacts": required_artifacts or None,
-            "required_sections": required_sections or None}
+            "required_sections": required_sections or None,
+            "escalation_reason": escalation_reason or None, "paid_ok": paid_ok or None,
+            "paid_review": paid_review or None, "urgent": True if urgent else None}
+    hunt_options = {k: v for k, v in dict(waves=waves, wave_timeout=wave_timeout,
+                    max_total=max_total, hunt_case=hunt_case).items() if v is not None}
+    if hunt_options:
+        if kind.lower() != "indago-hunt":
+            return {"ok": False, "error": "hunt options require kind=indago-hunt"}
+        spec.update(hunt_options)
     if max_turns is not None:
         # Omitted lets the hub's own default (and its role/agent floor) apply instead of a fixed
         # CLI-wide number (HUB-TURNS-DEFAULT-002).
         spec["max_turns"] = max_turns
+    if swarm_pool is not None:
+        if (not isinstance(swarm_pool,list) or not all(a in ex.PROVIDERS for a in swarm_pool)
+                or not 2 <= len(set(swarm_pool)) <= 4 or agent != "auto"
+                or not (ROOT/"swarm-live.enabled").exists() or not ex.kanban.enabled(ROOT)):
+            return {"ok":False,"error":"SWARM_POOL_INVALID_OR_DISABLED"}
+        spec["swarm_pool"]=swarm_pool
+    if swarm_brief:
+        spec["swarm_brief"]=swarm_brief
     if auto_plan_if_oversized is not None:
         spec["auto_plan_if_oversized"] = bool(auto_plan_if_oversized)
     try:
+        import swarm_native
+        publication=swarm_native.accept(ROOT,spec,ex)
+        if publication:
+            return publication
+        if swarm_pool:
+            return {"ok":False,"error":"SWARM_POOL_UNAVAILABLE"}
         jid = ex.submit(ROOT, spec)
     except toobig.AutoPlanHandover as hand:
         pid = ex.start_daemon(ROOT)
@@ -529,7 +763,9 @@ isolated worktree on branch aiye/exec-<id>, never merged or pushed. Returns job_
     pid = ex.start_daemon(ROOT)
     queued_ahead = [s["job_id"] for s in _jobs() if s.get("state") in ("QUEUED", "RUNNING")
                     and s["job_id"] != jid]
-    return {"ok": True, "job_id": jid, "state": "QUEUED", "agent": spec_saved["agent"],
+    pending = (spec_saved.get("swarm_call") or {}).get("phase")=="published"
+    return {"ok": True, "job_id": jid, "state": "QUEUED", "agent": None if pending else spec_saved["agent"],
+            "swarm_phase":"published" if pending else "direct",
             "host": spec_saved.get("host") or "local",
             "repo": spec_saved.get("repo"), "repo_state": spec_saved.get("repo_state"),
             "base_ref": spec_saved.get("base_ref"), "base_sha": spec_saved.get("base_sha"),
@@ -609,13 +845,54 @@ def executor_status(job_id: str) -> dict[str, Any]:
         folder = ex.job_dir(ROOT, job_id)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
+    import swarm_native
+    pending=swarm_native.pending(ROOT,job_id,ex)
+    if pending:
+        return pending
     if not folder.exists():
         return {"ok": False, "error": "unknown job"}
     receipt = folder / "receipt.json"
-    return {"ok": True, "status": ex.job_status(ROOT, job_id),
+    status = ex.job_status(ROOT, job_id)
+    card = ex.kanban.observe(ROOT,job_id,ex)
+    return _with_wait_hint({"ok": True, "status": status, "kanban": card,
             "receipt": ex.json_read(receipt) if receipt.exists() else None,
             "stdout_tail": _tail(folder / "stdout.log"),
-            "stderr_tail": _tail(folder / "stderr.log")}
+            "stderr_tail": _tail(folder / "stderr.log")},
+            str((status or {}).get("state") or "") in ("QUEUED", "RUNNING"))
+
+
+# Owner 2026-12-20: chats keep dying with "You stopped" while they wait/sleep for a job inside one turn (bugs 01MA9XTRPR,
+# 01MAAABQPN, 01MAABE5EG, 01MAACAFCY). The hub answers status reads in ~0.1 s and the drops are client-side, so the lever
+# the hub has is to stop inviting the in-turn wait: a status of unfinished work tells the caller to end the turn.
+CHAT_WAIT_HINT = ("Работа идёт в хабе и не зависит от этого чата. НЕ ждите и НЕ «спите» внутри хода (ожидания 60-150 с обрывают ход чата: "
+                  "«You stopped»), не опрашивайте статус подряд. Назовите владельцу id и что продолжается, закончите ход; "
+                  "в следующем ходе прочитайте итог (executor_report / executor_order_status).")
+# 2026-12-20: the hub learned to wake the chat itself (chat_follow + session -> chat), so ending the turn is safe, not just advised.
+CHAT_WAKE_KNOWN = (" Хаб знает этот чат и сам напишет в него одним сообщением с итогом, когда все его задачи закончатся: "
+                   "ход можно спокойно закончить.")
+CHAT_WAKE_TRY = (" Хаб попробует сам написать в этот чат, когда задачи закончатся (найдёт чат по id ваших задач); "
+                 "если вы знаете ссылку своего чата, передайте её как chat=\"https://chatgpt.com/c/<id>\" в hub_call, тогда это гарантировано.")
+
+
+def _wake_note() -> str:
+    """Is the calling chat one the hub can wake? Judged from the OpenAI session hash of THIS call (env set by the facade)."""
+    try:
+        import chat_follow
+        import os
+        sess = os.environ.get("AIYE_CALLER_SESSIONHASH", "")
+        if os.environ.get("AIYE_CALLER_CHAT") or (sess and chat_follow.chat_for_session(ROOT, sess)):
+            return CHAT_WAKE_KNOWN
+        if sess:
+            return CHAT_WAKE_TRY
+    except Exception:  # noqa: BLE001 - the hint is advice, never a failure
+        pass
+    return ""
+
+
+def _with_wait_hint(out: dict[str, Any], unfinished: bool) -> dict[str, Any]:
+    if unfinished:
+        out["caller_hint"] = CHAT_WAIT_HINT + _wake_note()
+    return out
 
 
 def _jobs() -> list[dict[str, Any]]:
@@ -714,7 +991,7 @@ def executor_order(order: dict[str, Any]) -> dict[str, Any]:
     after_pr (optional predecessor PR number; Hub verifies merge into the protected base before queueing),
     after_ticket (alternative predecessor ticket before a PR exists; Hub waits for one canonical same-repo PR, then verifies merge),
     branch_exception_id / branch_requested_by / branch_work_id (only for an approved bounded legacy-write exception),
-    author: {prompt, role, agent, model_tier, ...}, tests: true|false, review: {prompt, agent, ...} (optional),
+    author: {prompt, role, agent, model_tier, swarm_brief, swarm_pool, ...}, tests: true|false, review: {prompt, agent, ...} (optional),
     publish: {mode: none|draft_pr} (stage 2, recorded only), own_share (REQUIRED from a chat: what you take for yourself, one sentence)
     or reason (if you take nothing, say why); neither -> OWN_SHARE_REQUIRED, nothing queued}.
     With a repo: the author works in an isolated branch, the HUB runs the project's tests (commands declared in the project's
@@ -741,6 +1018,7 @@ def executor_order(order: dict[str, Any]) -> dict[str, Any]:
 def executor_plan(request: dict[str, Any]) -> dict[str, Any]:
     """GOAL -> plan. request = {goal (REQUIRED), references[] (strings are pointers the executors CANNOT read unless inside `repo`; to hand over
     file contents pass {"name": ..., "text": ...} excerpts), scenarios[], repo (optional), ref, ticket, client, urgency, deliver_by, decision_id}.
+    For an auto planner, request.swarm_brief is public to invitation readers and request.swarm_pool limits candidates.
     A planner job splits the goal into moves (cheap workers do the bulk, a stronger model assembles and verifies at the end) and the hub
     adds a forecast. Poll executor_plan_status until it says PROPOSED, SHOW the moves and the forecast to the owner, and on his yes call
     executor_plan_accept (one decision). A chat must also pass own_share (what you take yourself) or reason (why nothing), else OWN_SHARE_REQUIRED. No goal: GOAL_REQUIRED - restore it from your own context or ask the owner in YOUR chat."""
@@ -766,7 +1044,7 @@ def executor_plan_status(plan_id: str) -> dict[str, Any]:
     import plan
     try:
         ex.plan_refresh(ROOT, plan_id)
-        return {"ok": True, **plan.status(ROOT, plan_id, lambda p: ex.json_read_safe(p))}
+        return ex.kanban.attach(ROOT,plan_id,ex,{"ok": True, **plan.status(ROOT, plan_id, lambda p: ex.json_read_safe(p))})
     except plan.PlanError as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -791,9 +1069,12 @@ def executor_order_status(order_id: str) -> dict[str, Any]:
     READY_FOR_HUMAN_ACCEPTANCE / NEEDS_ATTENTION). READY is not acceptance."""
     import pipeline
     try:
-        return {"ok": True, **pipeline.order_status(ROOT, order_id, lambda p: ex.json_read_safe(p))}
+        out = {"ok": True, **pipeline.order_status(ROOT, order_id, lambda p: ex.json_read_safe(p))}
+        ex.kanban.attach(ROOT,order_id,ex,out)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
+    states = [str((s or {}).get("state") or "") for s in (out.get("steps") or {}).values()]
+    return _with_wait_hint(out, out.get("verdict") == "RUNNING" or any(s in ("QUEUED", "RUNNING") for s in states))
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
@@ -958,7 +1239,11 @@ def executor_rate(job_id: str, verdict: str, note: str = "") -> dict[str, Any]:
     if not folder.exists():
         return {"ok": False, "error": "unknown job"}
     ex.json_write(folder / "rating.json", {"verdict": verdict, "note": note, "at": ex.utc()})
-    return {"ok": True}
+    out: dict[str, Any] = {"ok": True}
+    if verdict == "accepted":      # one project, one branch: an accepted code job is merged into master and its branch removed
+        import master_delivery
+        out["delivery"] = master_delivery.deliver_job(folder)
+    return out
 
 
 @mcp.tool()
@@ -977,6 +1262,10 @@ def executor_cancel(job_id: str) -> dict[str, Any]:
         folder = ex.job_dir(ROOT, job_id)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
+    import swarm_native
+    pending=swarm_native.pending(ROOT,job_id,ex,cancel=True)
+    if pending:
+        return pending
     if not folder.exists():
         return {"ok": False, "error": "unknown job"}
     (folder / "cancel.request").write_text(ex.utc(), encoding="utf-8")
@@ -1046,8 +1335,9 @@ def executor_gphotos(operation: str = "status", arguments: dict[str, Any] | None
 
 
 # Chat memory: read-only exact full-text search over ChatGPT (Nisaba, both accounts) and local-agent (Thoth) chats.
-# Source: services/chat-memory; index D:\AI\chat-memory. Reachable through hub_catalog/hub_call like every executor_* tool.
+# Code: Thoth (thoth.chat_memory, see thoth_code.py); index D:\AI\chat-memory. Reachable through hub_catalog/hub_call like every executor_* tool.
 import chat_memory_hub_tools as _chatmem  # noqa: E402
+import topic_enter as _topic_enter  # noqa: E402
 
 _RO = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
@@ -1058,10 +1348,12 @@ def executor_chat_search(query: str, source: str = "", project: str = "", date_f
                          order: str = "rank", mode: str = "hybrid") -> dict[str, Any]:
     """Search past chats, mode=hybrid (default: exact full-text + meaning, fused) | exact (FTS only; if no fragment has all the words it
     softens to OR ranked by matched words) | semantic (embeddings only). Russian morphology. Chats: ChatGPT accounts 'chatgpt-primary' and
-    'chatgpt-secondary' (group 'chatgpt'), and local agents 'claude-code', 'codex', 'cursor' (group 'thoth').
+    'chatgpt-secondary' (group 'chatgpt'), and local agents 'claude-code', 'codex', 'cursor', 'kimi-code', 'antigravity',
+    'minimax' (group 'thoth').
     Query: words are ANDed; "exact phrase"; -excluded; prefix*. Filters: source (name, group or comma list), project
     (substring of project name or exact id), date_from/date_to (YYYY-MM-DD, inclusive), role (user|assistant), limit<=25,
-    include_alt (edited/regenerated branches), order rank|date. Each hit: snippet with «highlight», source, chat_id, title,
+    include_alt (edited/regenerated branches), order rank|date. ARCHIVED chats only, not tabs open now (those: executor_tabs_list).
+    If hybrid/semantic is slow the answer is the exact result with degraded=true, never a timeout. Each hit: snippet with «highlight», source, chat_id, title,
     project, date, msg (message number), role, path. Read the surrounding messages with executor_chat_get."""
     return _chatmem.chat_search(query, source, project, date_from, date_to, limit, role, include_alt, order, mode)
 
@@ -1079,6 +1371,52 @@ def executor_chat_get(chat_id: str, source: str = "", from_msg: int = 0, to_msg:
 def executor_chat_status() -> dict[str, Any]:
     """Freshness and size of the chat-memory index: per-source chat/fragment counts, last successful update, `stale` flag."""
     return _chatmem.chat_status()
+
+
+# Code search: read-only search by meaning over every git repository of the owner. Source: services/code-search; index
+# D:\\AI\\code-search. Reachable through hub_catalog/hub_call like every executor_* tool.
+import code_search_hub_tools as _codesearch  # noqa: E402
+
+
+@mcp.tool(annotations=_RO)
+def executor_code_search(query: str, repo: str = "", limit: int = 8, mode: str = "hybrid",
+                         also: list[str] | None = None) -> dict[str, Any]:
+    """Find existing code in ANY of the owner's repositories by meaning or name, before writing it again. Query: a plain
+    phrase about the operation (Russian or English) or an identifier. ALWAYS pass also=[...] with an English wording of a
+    Russian question and likely identifiers (up to 4): the code is mostly English, this finds far more. mode=hybrid (default) | exact (words only) | semantic.
+    repo: substring of owner/name. Returns hits (id, repo, path, lines, symbol, ref, clone, snippet, also_in, last_commit)
+    plus matching commit messages (when/why it appeared). Read a whole fragment with executor_code_get(id)."""
+    return _codesearch.code_search(query, repo, limit, mode, also)
+
+
+@mcp.tool(annotations=_RO)
+def executor_code_get(chunk_id: int, context: int = 0, max_chars: int = 12000) -> dict[str, Any]:
+    """Source text of a hit of executor_code_search, read from git, with `context` extra lines on both sides."""
+    return _codesearch.code_get(chunk_id, context, max_chars)
+
+
+@mcp.tool(annotations=_RO)
+def executor_code_status() -> dict[str, Any]:
+    """Size and freshness of the code index: repositories, files, fragments, commits, vectors still pending, last scan."""
+    return _codesearch.code_status()
+
+
+@mcp.tool(annotations=_RO)
+def executor_topic_enter(topic: str, aliases: list[str] | None = None, since: str = "",
+                         max_chars: int = 22000, mode: str = "auto") -> dict[str, Any]:
+    """Enter a topic in mode auto|narrow|registry. Narrow resumes one work line with chat tails and current
+    state. A broad theme returns only the registry of work lines, without chat search: pick 3-7 by meaning, ask
+    which one, then call again with that line name and mode=narrow. Auto is narrow when the topic names a line,
+    a repository or a 00_CURRENT document. Read-only, no models."""
+    return _topic_enter.topic_enter(topic, aliases, since, max_chars, mode)
+
+
+@mcp.tool(annotations=_RO)
+def executor_related_passages(text: str, exclude_line: str = "", limit: int = 10) -> dict[str, Any]:
+    """Find up to ten semantically close passages in documents of other work lines.
+    Uses the separate local bge-m3 index; no language model or cloud embedding is called.
+    Set exclude_line to the current line. Output is capped at 8 KiB."""
+    return _chatmem.related_passages(text, exclude_line, limit)
 
 
 # Host relay (variant A, 2026-11-22): the hub as the one access point to the other machines over SSH, allowlist + audit,
@@ -1189,6 +1527,7 @@ def executor_chat_resume(chat: str = "", project: str = "", call_limit: int = 10
     env_chat = _os.environ.get("AIYE_CALLER_CHAT", "") or ""
     env_label = _os.environ.get("AIYE_CALLER_LABEL", "") or ""
     env_proj = _os.environ.get("AIYE_CALLER_PROJECT", "") or ""
+    env_sess = _os.environ.get("AIYE_CALLER_SESSIONHASH", "") or ""      # the OpenAI session of THIS chat: its own calls, with no name needed
     chat_key = chat or env_chat
     out: dict[str, Any] = {"ok": True, "caller": {"chat": chat_key, "chat_label": env_label, "project": project or env_proj}}
     calls_log = _Path(_os.environ.get("AIYE_REMOTE_CALLS_LOG", r"C:\AI\llm\aiye-executor\remote\calls.jsonl"))
@@ -1215,6 +1554,8 @@ def executor_chat_resume(chat: str = "", project: str = "", call_limit: int = 10
         rows = []
 
     def _match(j: dict) -> bool:
+        if env_sess and j.get("session") == env_sess:
+            return True
         if chat_key and j.get("chat") and chat_key in str(j.get("chat")):
             return True
         if (project or env_proj) and j.get("project") == (project or env_proj):
@@ -1611,6 +1952,19 @@ def executor_codex_mosaic_groups() -> dict[str, Any]:
 # Open chats: which chat tabs are open now, where (machine / browser / window). Read-only; source is the HYDRA
 # extension via the loopback HYDRA bridge. Plan: projecth docs/HUB_TAB_REGISTRY_PLAN_20261126.md (R2).
 import drive_upload_hub_tools as _dup  # noqa: E402
+import agent_task_hub_tools as _ata  # noqa: E402
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+def executor_task_to_agent(agent: str, title: str, body: str, repo: str = "",
+                           labels: list[str] | None = None) -> dict[str, Any]:
+    """Post a task to a Proteus actor: open a gh issue in its repo (if any) and write a Proteus claim that
+    references the issue so the actor's inbox consumer picks it up. Known agents: agentum -> OWNER/Agentum
+    (entity.agentum); hestia -> local-only (entity.body.aiye.hestia, claim-only). Pass `repo=owner/name` to
+    override; pass `labels=[...]` for gh labels. For human (owner Owner) tasks use executor_google_tasks_write
+    instead — Google Tasks path stays separate. Returns issue_url (when there is a repo), issue_number,
+    claim_id, entity_id, topic."""
+    return _ata.task_to_agent(agent, title, body, repo, labels or [], observer="aiye-hub")
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True))
@@ -1639,7 +1993,7 @@ def executor_upload_local_source(source_path: str, destination_folder_id: str, e
     """Upload a file that lies on this host (AORUS) into a Google Drive folder, WITHOUT waiting: returns op_id at once, read the
     result with upload_local_source_status(op_id). Stages LOCAL_VERIFY / UPLOAD / DRIVE_READBACK; the result has status, source_size,
     source_sha256, file_id, actual_parent_id, readback_size, readback_sha256, duplicate_reused, error_code, next_action. Safe to repeat:
-    same name + same bytes in the folder is reused; a different file with that name is never overwritten. Uses the drive.file token."""
+    same name + same bytes in the folder is reused; a different file with that name is never overwritten. Any folder id works, including folders the owner made by hand: the folder is verified (exists, is a folder, not trashed; result has folder_verified, folder_name, parents, token_scope), a folder the own drive.file token cannot see is written with the hub write token. Never deletes, never changes sharing."""
     return _dup.start(ROOT, source_path, destination_folder_id, expected_sha256, mime_type, name)
 
 
@@ -1647,6 +2001,84 @@ def executor_upload_local_source(source_path: str, destination_folder_id: str, e
 def executor_upload_local_source_status(op_id: str) -> dict[str, Any]:
     """Result of executor_upload_local_source(op_id): RUNNING, or the typed final result with the Drive file_id and read-back checksums."""
     return _dup.status(ROOT, op_id)
+
+
+import projectd_runtime_hub_tools as _projectd  # noqa: E402
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
+def executor_projectg(action: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Projectg / Тримурти + SciGit publishing research on Mint. Owner only.
+    Always pass payload.chat (chatgpt:UUID). open: revision (exact r_...).
+    resume/context/registry: session_id. submit: session_id, key (stable per intent),
+    request {command: freeze|search|ask|model|network|people|discover|factory|note,
+    question?, target?:[id], filter?, top?, sort?, rows?}. status: session_id, order_id.
+    Queued is not completion. Check status and verified receipt before reporting success."""
+    from projectg_hub import dispatch
+    return dispatch(action, payload)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+def executor_projectd_runtime_status() -> dict[str, Any]:
+    """Read-only state of the PROJECTD editorial RUNTIME (the one Projectd Dock calls through its native host, op gateway-ask; Dock is only a client):
+    available, release (e.g. rc22/R52), graph_sha, models with key_present per provider, the module list (ARCH, LOGIC, CRAFT, CRITIC, EVIDENCE,
+    CHANGE, EPISTEMIC, METHOD, FIELD, RECOVERY, EXPOSURE) and the allowed models. error_code RUNTIME_DOWN says the local service on 127.0.0.1:8795
+    is not running (next_action has the start command). Run this before executor_projectd_runtime_run."""
+    return _projectd.status()
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
+def executor_projectd_runtime_run(doc: str = "", text: str = "", module: str = "LOGIC", nodes: list[str] | None = None, question: str = "",
+                                model: str = "", user_confirmed: bool = False, selection: str = "",
+                                forms: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Run ONE editorial pass of the PROJECTD runtime over a manuscript, WITHOUT waiting: returns op_id at once; read executor_projectd_runtime_result(op_id).
+    Input: exactly one of `doc` (Google Doc id or link, read with the hub's own Drive access, first 120000 characters) or `text`; `module` (one of the
+    status list or ARTICLE / PHILOSOPHY for a full document, without nodes or selection; default LOGIC) and/or `nodes` (graph node ids, up to 12); `question` (default: run the module); `model` (MiniMax-M3 default, or
+    MiniMax-M3.1-Flash). For graph modules without forms use explicit mai/qwen3.8-27b or tyumgu/qwen3.8-27b-w4a16-awq with no fallback. `selection` optional fragment; `forms` optional intermediate forms {registry_id, version, data, sha256?} passed to the runtime as a versioned input (hash computed here if absent; the receipt shows material.forms_ref), never paste forms into `question`. `user_confirmed=true` is REQUIRED: the text is sent to the selected model provider. The result
+    is what Dock gets: `text`, `receipt` (selection.mode=explicit, model, route) and `envelope` nodes. The runtime NEVER edits the document: write
+    findings back with executor_doc_comment / executor_doc_suggest / executor_doc_review_batch. Check executor_projectd_runtime_status first."""
+    return _projectd.start(ROOT, doc, text, module, nodes, question, model, user_confirmed, selection, forms)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+def executor_projectd_runtime_result(op_id: str) -> dict[str, Any]:
+    """Result of executor_projectd_runtime_run(op_id): status RUNNING, or the final typed result (DONE with text/receipt/envelope/document, or FAILED
+    with error_code such as GATEWAY/SERVICE_* codes, RUNTIME_DOWN, EMPTY_TEXT, FILE_NOT_FOUND)."""
+    return _projectd.result(ROOT, op_id)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+def executor_projectd_runtime_artifacts(op_id: str = "", stage: str = "", group_id: str = "", limit: int = 50) -> dict[str, Any]:
+    """Read stored intermediate editorial forms (P1) from the PROJECTD runtime (GET /v1/artifacts). Pass op_id to read stages
+    (source, raw_response, diagnosis, function, candidates, counterexample, losses, diff, readback, patchset, thesaurus, lifecycle, criterion);
+    omit op_id to list recent operations."""
+    return _projectd.artifacts(op_id, stage, group_id, limit)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+def executor_projectd_runtime_metrics(namespace: str = "", accepted_edits: int | None = None) -> dict[str, Any]:
+    """Read p50/p95 latency and token/cost accounting per accepted edit (P5) from the PROJECTD runtime (GET /v1/metrics).
+    Prices stay null (PRICING_UNCONFIGURED) unless configured via PANTHEON_MODEL_PRICING."""
+    return _projectd.metrics(namespace, accepted_edits)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
+def executor_projectd_runtime_forms(operation: str, text: str = "", doc: str = "", forms: dict[str, Any] | None = None,
+                                  model: str = "", user_confirmed: bool = False, op_id: str = "", group_id: str = "",
+                                  mode: str = "", scope: dict[str, Any] | None = None, registry_hash: str = "",
+                                  protected: list[str] | None = None, fragment: dict[str, Any] | None = None,
+                                  candidate: str = "", decision: str = "", statement: str = "", defect: str = "",
+                                  section: str = "", allow_decisions: bool = False, group_overlaps: bool = False,
+                                  allow_competing: bool = False, readback: bool = False) -> dict[str, Any]:
+    """Run a typed PROJECTD /v1/forms contract operation (thesaurus, lifecycle, patchset, readback, criterion, function, compete, build, audit).
+    user_confirmed=true is REQUIRED (text goes to MiniMax). Intermediate stages are stored under op_id/group_id."""
+    return _projectd.forms_call(
+        operation, text, doc, forms=forms, model=model, user_confirmed=user_confirmed,
+        op_id=op_id, group_id=group_id, mode=mode, scope=scope, registry_hash=registry_hash,
+        protected=protected, fragment=fragment, candidate=candidate, decision=decision,
+        statement=statement, defect=defect, section=section, allow_decisions=allow_decisions,
+        group_overlaps=group_overlaps, allow_competing=allow_competing, readback=readback,
+    )
 
 
 def _drive_review(fn_name: str, **kw: Any) -> dict[str, Any]:
@@ -1742,9 +2174,28 @@ def executor_doc_create(title: str, content: str, format: str = "markdown", fold
     """CREATE a new Google Doc from Markdown (or html / text) through the hub's own Google access, not the chat's Drive connector. Headings, lists, tables,
     bold and links survive. folder = Drive folder id or link (optional). Idempotent: the same call again returns the same document (duplicate_reused),
     so a repeat after an error never makes a second copy. The result has document_id, url and `verification` (the doc is read back and compared with what
-    was sent); ok=false with error_code READBACK_MISMATCH means the document exists but its text differs. Needs the owner's one-time Drive write consent
+    was sent), `parents` and `folder_verified` (true when the document is really in the requested folder; otherwise ok=false, FOLDER_MISMATCH, or
+    FOLDER_NOT_FOUND with nothing created); ok=false with error_code READBACK_MISMATCH means the document exists but its text differs. Needs the owner's one-time Drive write consent
     (error_code WRITE_TOKEN_MISSING otherwise). Up to about 1,000,000 characters."""
     return _drive_review("t_doc_create", title=title, content=content, format=format, folder=folder, idempotency_key=idempotency_key)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))
+def executor_doc_info(file: str) -> dict[str, Any]:
+    """Read-only metadata of a Google Doc or any Drive file (file = id or link): id, name, mimeType, `parents` (folder ids and names), owners,
+    modifiedTime, createdTime, trashed, webViewLink and an access summary (`anyone_with_link` and its role, domains, counts of users/groups by role,
+    never other people's addresses). Use it to confirm which folder a document is in. Uses the hub's read token; the access part says
+    available=false when Drive hides permissions."""
+    return _drive_review("t_doc_info", file=file)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True))
+def executor_doc_move(file: str, folder: str, idempotency_key: str = "") -> dict[str, Any]:
+    """MOVE a Google Doc (file = id or link) into a Drive folder (folder = id or link). Only the parent changes: no copy, no sharing change, no trash,
+    no delete. Safe to repeat: a document already alone in that folder returns already_there=true. After the move the document is read back and
+    `parents` / `verification` confirm it (ok=false, READBACK_MISMATCH otherwise). Errors: FOLDER_NOT_FOUND, NOT_A_FOLDER, FILE_NOT_FOUND, FILE_TRASHED.
+    Needs the owner's one-time Drive write consent (WRITE_TOKEN_MISSING otherwise)."""
+    return _drive_review("t_doc_move", file=file, folder=folder, idempotency_key=idempotency_key)
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True))
@@ -1801,11 +2252,11 @@ def executor_tabs_get(address: str) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
-def executor_web_order_send(order_id: str, address: str) -> dict[str, Any]:
+def executor_web_order_send(order_id: str, address: str, wait_s: float = 50) -> dict[str, Any]:
     """Send a READY web order to ONE open chat (its link https://chatgpt.com/c/<id> or 'chatgpt:<id>'): HYDRA types
-    'Возьми ордер <id> из хаба ...' into that chat and PRESSES SEND itself, no owner confirmation. Waits up to ~50 s
-    for the browser; if it returns PENDING, check with executor_uzda_result(delivery_id)."""
-    return _tabs.send_order(ROOT, order_id, address)
+    'Возьми ордер <id> из хаба ...' into that chat and PRESSES SEND itself, no owner confirmation. Waits up to wait_s (default 50 s).
+    Use wait_s=1 for asynchronous clients. Check pending deliveries with executor_uzda_result(delivery_id)."""
+    return _tabs.send_order(ROOT, order_id, address, wait_s=wait_s)
 
 
 def _chat_ref(chat: str = "", address: str = "", link: str = "", url: str = "", chat_id: str = "") -> str:
@@ -1819,7 +2270,8 @@ def _chat_ref(chat: str = "", address: str = "", link: str = "", url: str = "", 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
 def executor_chat_send(text: str, chat: str = "", address: str = "", link: str = "", url: str = "", chat_id: str = "",
-                       wait_s: float = 3, op_key: str = "", attachments: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                       wait_s: float = 3, op_key: str = "", attachments: list[dict[str, Any]] | None = None,
+                       reply_to: str = "", wait_reply: bool = True) -> dict[str, Any]:
     """Send a message into an OPEN browser chat and PRESS SEND: ChatGPT link/chatgpt:<UUID>,
     Gemini https://gemini.google.com/app/<id> or gemini:<id> (Gemini CLI is a separate carrier). No owner
     confirmation. Up to 60000 chars. The result says what really happened, not just that the command ran:
@@ -1837,9 +2289,21 @@ def executor_chat_send(text: str, chat: str = "", address: str = "", link: str =
     OP_KEY_CONFLICT (nothing is sent); an expired delivery keeps its id and outcome, and a new send needs a NEW key.
     Without a key nothing is remembered: every call is a new operation (old behaviour).
     Gemini text-file attachments: [{name:'report.txt', content:'...'}], up to 4 files / 64 KiB JSON;
-    uploaded through the browser. The operation key includes file content. No local paths or URLs."""
-    return _tabs.chat_send(ROOT, _chat_ref(chat, address, link, url, chat_id), text, wait_s=max(0.0, min(float(wait_s), 90.0)),
-                           op_key=op_key, attachments=attachments)
+    uploaded through the browser. The operation key includes file content. No local paths or URLs.
+    AUTO-WAIT FOR THE ANSWER (owner 2026-12-21): when the hub knows the chat that makes this call (chat= of hub_call, or its
+    OpenAI session) or you pass reply_to=<that chat's link>, the hub itself waits for the answer in the TARGET tab (polls
+    60 s, then 300 s, up to 6 h; done = the tab stopped generating and the answer text is stable) and writes it back into
+    the reply chat in ONE message (answer cut to 2000 chars, full text saved at a path). The result carries `reply_wait`.
+    So end your turn: do NOT schedule hourly checks. wait_reply=false turns this off. Works for any target tab
+    (Gemini or another ChatGPT chat); never for a tab equal to the reply chat."""
+    import tab_wait
+    ref = _chat_ref(chat, address, link, url, chat_id)
+    if ref.lower().startswith("antigravity:"):
+        return _antigravity_send(ref, text, False, "hydrogen-medium", wait_s, 1800.0, reply_to, wait_reply)
+    return tab_wait.send_and_wait(
+        ROOT, ref, lambda op_key: _tabs.chat_send(ROOT, ref, text, wait_s=max(0.0, min(float(wait_s), 90.0)),
+                                                  op_key=op_key, attachments=attachments),
+        op_key=op_key, reply_to=reply_to, wait_reply=wait_reply, text=text)
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
@@ -1877,7 +2341,67 @@ def executor_chat_read(chat: str = "", turns: int = 10, address: str = "", link:
     browser, it is read from the page (source "tab", ~30-50 s, `busy` = still answering). If it is not open anywhere,
     it is read from the Nisaba archive copy (source "archive"), first refreshed for just this chat when older than
     5 minutes; that can take a minute or two. Archive fallback applies only to ChatGPT; Gemini is read from its open page."""
-    return _tabs.chat_read(ROOT, _chat_ref(chat, address, link, url, chat_id), turns)
+    ref = _chat_ref(chat, address, link, url, chat_id)
+    if ref.lower().startswith("antigravity:"):
+        import antigravity_chat
+        return antigravity_chat.read(ref, turns)
+    return _tabs.chat_read(ROOT, ref, turns)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
+def executor_antigravity_send(conversation: str, text: str, allow_tools: bool = False, model: str = "hydrogen-medium",
+                              wait_s: float = 90, timeout_s: float = 1800, reply_to: str = "",
+                              wait_reply: bool = True) -> dict[str, Any]:
+    """Write into an EXISTING Antigravity conversation (IDE or agy CLI), address `antigravity:<conversationId>` (list them
+    with executor_antigravity_list). Runs one more turn via `agy --print --conversation <id>` in the conversation's own
+    workspace; the turn is stored in that conversation. Returns the answer if it arrives within wait_s, else running=True:
+    read it later with executor_chat_read(antigravity:<id>). allow_tools=False (default) = read-only plan mode with thoth and
+    habibi2 MCP allowed; True = auto mode, shell and edits run in the workspace (your decision). Models: only Gemini
+    Hydrogen Low/Medium (owner cap). One turn at a time per conversation (CHAT_BUSY). Not injected into the GUI window:
+    the IDE shows the turn after it reloads the conversation. Same call works through executor_chat_send with the
+    antigravity: address (that path is always read-only).
+    ANSWER SUBSCRIPTION (2026-12-25): when the turn outlives wait_s and the hub knows the calling ChatGPT chat (or reply_to is
+    given), the hub waits for the answer itself and writes it back into that chat (result `reply_wait`), like for a browser
+    tab; wait_reply=false turns this off."""
+    return _antigravity_send(conversation, text, allow_tools, model, wait_s, timeout_s, reply_to, wait_reply)
+
+
+def _antigravity_send(ref: str, text: str, allow_tools: bool, model: str, wait_s: float, timeout_s: float,
+                      reply_to: str = "", wait_reply: bool = True) -> dict[str, Any]:
+    """Send into an Antigravity conversation and, like a browser tab, subscribe the caller's chat to the answer."""
+    import antigravity_chat
+    import tab_wait
+    reply = None
+    if wait_reply:
+        try:
+            reply = tab_wait._addr(reply_to) if reply_to else tab_wait.reply_chat_of_caller(ROOT)
+        except Exception:  # noqa: BLE001 - the subscription is a convenience, the send must not depend on it
+            reply = None
+    base = None
+    if reply:
+        try:
+            base = antigravity_chat.read(ref, 1, root=ROOT).get("total_turns")
+        except Exception:  # noqa: BLE001
+            base = None
+    out = antigravity_chat.send(ref, text, model=model, allow_tools=allow_tools,
+                                wait_s=max(0.0, min(float(wait_s), 600.0)), timeout=float(timeout_s), root=ROOT)
+    if not reply or not out.get("sent"):
+        return out
+    if not out.get("running"):  # the answer is already in this result
+        return out
+    r = tab_wait.register(ROOT, ref, reply, base, tab_wait.new_key())
+    out["reply_wait"] = ({"id": r["wait"]["id"], "target": r["wait"]["target"], "reply_chat": reply,
+                          "baseline_known": base is not None} if r.get("ok")
+                         else {"registered": False, "why": r.get("error")})
+    return out
+
+
+@mcp.tool(annotations=_RO)
+def executor_antigravity_list(query: str = "", limit: int = 30) -> dict[str, Any]:
+    """List Antigravity conversations (IDE and agy CLI), newest first: address antigravity:<id>, title, workspace, steps.
+    `query` filters title/workspace. Read one with executor_chat_read(antigravity:<id>)."""
+    import antigravity_chat
+    return antigravity_chat.list_conversations(limit=max(1, min(int(limit), 200)), query=query)
 
 
 @mcp.tool(annotations=_RO)
@@ -1897,7 +2421,7 @@ def executor_uzda_start(mode: str, workers: list[str], lead: str = "", task: str
     """Start HYDRA «Узда» on open chats given by their links. mode='zero': exactly two workers talk to each other
     (each one's answer is sent to the other as is). mode='conducted': `lead` chat gets `task` and commands 1-4 workers
     by writing blocks '>>> A' ... ('>>> СТОП' ends); HYDRA delivers them and returns answers as '<<< A' blocks.
-    HYDRA really sends (no owner click) until max_turns (default 6, max 40), a loop, an a429 block or STOP.
+    HYDRA really sends (no owner click) until max_turns (default 6, max 200), a loop, an a429 block or STOP.
     All chats must be open (loaded tabs) in one browser profile on AORUS."""
     return _tabs.uzda_start(ROOT, mode, workers, lead, task, max_turns)
 
@@ -1946,26 +2470,40 @@ def executor_backlog_locate(project: str, backlog: str = "") -> dict[str, Any]:
 def executor_backlog_add(project: str, task_id: str, title: str, spec_md: str = "", summary: str = "", priority: str = "",
                          problem: str = "", goals: str = "", scenarios: str = "", acceptance: str = "", constraints: str = "",
                          links: list[str] | None = None, origin: str = "", spec_name: str = "", backlog: str = "",
-                         dry_run: bool = False) -> dict[str, Any]:
+                         dry_run: bool = False, stage: str = "") -> dict[str, Any]:
     """REGISTER a task in a project's backlog. Nothing is executed: this is NOT an order (use executor_order for work).
 
     Send DATA only, never scripts or git commands: project (name/alias), task_id (e.g. HYDRA-ACTIVITY-ROUTING-20261207), title,
     spec_md (the full task statement in Markdown), optional summary (2-5 lines for the backlog itself), priority, problem / goals /
     scenarios / acceptance / constraints (each becomes a section of the spec if not already in spec_md), links (source chats/docs),
-    origin (where the request came from), spec_name (file name of the spec; default = task_id). The hub resolves the canonical backlog,
+    origin (where the request came from), spec_name (file name of the spec; default = task_id), stage (stage id from the project's
+    docs/PLAN.md; empty = 'не распределено'). The hub resolves the canonical backlog,
     refuses a duplicate id (status ALREADY_EXISTS, nothing written), reports similar existing items (similar), appends ONE entry under
     'Задачи, поставленные через хаб' and saves the spec in the project's tasks folder, commits ONLY those two files (others' work untouched),
     publishes per project rule and reads it back. Receipt: status REGISTERED | ALREADY_EXISTS | DRY_RUN | error, commit, publish.pushed,
     verification. dry_run=true shows the entry without writing. Large spec_md is fine (up to 200 000 chars)."""
     return _bl.add(ROOT, project, task_id, title, spec_md, summary=summary, problem=problem, goals=goals, scenarios=scenarios,
                    acceptance=acceptance, constraints=constraints, priority=priority, links=links, origin=origin, spec_name=spec_name,
-                   backlog=backlog, dry_run=dry_run, doc_read=_doc_read, doc_append=_doc_append)
+                   backlog=backlog, stage=stage, dry_run=dry_run, doc_read=_doc_read, doc_append=_doc_append)
 
 
 @mcp.tool(annotations=_RO)
 def executor_backlog_get(project: str, task_id: str, backlog: str = "") -> dict[str, Any]:
     """Read one registered task: its backlog entry (section), status (open | done | dropped), whether it is committed, and its spec file(s). Read-only."""
     return _bl.get(project, task_id, backlog, doc_read=_doc_read)
+
+
+@mcp.tool(annotations=_RO)
+def executor_owner_queue() -> dict[str, Any]:
+    """What the hub is waiting on a PERSON for right now (logins, captchas of the web chats, hub alerts): the queue the Windows widget «Нужен человек» shows
+    (owner_queue.py, GET :8765/owner_queue.json). Cards close by themselves when the hub sees the cause gone. Read-only; a captcha is never solved by the hub."""
+    import json
+    import urllib.request
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8765/owner_queue.json", timeout=8) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"error": f"hub panel unreachable: {exc}"[:200]}
 
 
 @mcp.tool(annotations=_RO)
@@ -1976,11 +2514,11 @@ def executor_backlog_search(project: str, query: str, backlog: str = "", limit: 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
 def executor_backlog_update(project: str, task_id: str, spec_md: str = "", append_note: str = "", status: str = "", priority: str = "",
-                            backlog: str = "", dry_run: bool = False) -> dict[str, Any]:
+                            backlog: str = "", dry_run: bool = False, stage: str = "") -> dict[str, Any]:
     """Change a registered task: spec_md replaces its spec text, append_note adds a dated section to the spec, status open | done | dropped
-    flips its checkbox, priority rewrites its priority. Commits only the touched files and publishes like executor_backlog_add. Starts no work."""
+    flips its checkbox, priority rewrites its priority, stage assigns the docs/PLAN.md stage. Commits only the touched files and publishes like executor_backlog_add. Starts no work."""
     return _bl.update(ROOT, project, task_id, spec_md=spec_md, append_note=append_note, status=status, priority=priority,
-                      backlog=backlog, dry_run=dry_run)
+                      backlog=backlog, stage=stage, dry_run=dry_run)
 
 
 if __name__ == "__main__":

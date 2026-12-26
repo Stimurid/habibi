@@ -19,7 +19,23 @@ import yaml
 
 from . import budget, gates, policy
 
-PROFILES_JSON = Path(r"C:\projects\aorus-ecosystem-live\profiles.json")
+_INSTALLED_PROFILES_JSON = Path(r"C:\projects\aorus-ecosystem-live\profiles.json")
+
+
+def _profiles_path(module_file: Path) -> Path:
+    """Use the profiles belonging to this source tree, never a different checkout.
+
+    The package may also be installed outside its repository. Preserve the
+    canonical deployment path for that layout only. A missing profiles.json
+    in a source checkout is an error, not a reason to read another revision.
+    """
+    package_dir = module_file.resolve().parent
+    if package_dir.parts[-4:] == ("packages", "llm_shell", "src", "aorus_llm"):
+        return package_dir.parents[3] / "profiles.json"
+    return _INSTALLED_PROFILES_JSON
+
+
+PROFILES_JSON = _profiles_path(Path(__file__))
 ROUTING_TIERS_YAML = Path(__file__).parent / "routing_tiers.yaml"
 # certifi + Russian Trusted Root and Sub CA. GigaChat and Qwen MAI share this bundle.
 RUSSIAN_TRUSTED_CA_BUNDLE = r"C:\AI\llm\certs\aorus-llm-gigachat-ca-bundle.pem"
@@ -42,7 +58,7 @@ def budget_skip_reason(assessment: budget.Assessment) -> str:
 class ResolvedCall:
     """Everything LiteLLM needs for one `completion()` call."""
     provider_family: str  # "ollama" | "openai_compatible" | "openclaw_gateway" | "tyumgu" | "minimax" | "codex_cli" | ...
-    litellm_model: str   # e.g. "ollama/qwen3.5:9b" or "openai/qwen3.8-27b-w4a16-awq"
+    litellm_model: str   # e.g. "ollama/some-local-model" or "openai/qwen3.8-27b-w4a16-awq"
     base_url: Optional[str]
     api_key_secret_uri: Optional[str]  # URI, never plaintext
     context_tokens: Optional[int] = None

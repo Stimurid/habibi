@@ -229,6 +229,29 @@ def apply_intake(spec: dict[str, Any], internal: bool = False) -> dict[str, Any]
     if kind == KIND:
         return spec
     hit = inspect_intake(spec)
+    if (not hit["declared"] and spec.get("agent") == "codex" and spec.get("agent_locked") is True
+            and spec.get("model") == "gpt-6-sol" and spec.get("mode") == "audit" and kind == "reasoning"
+            and (spec.get("ticket"), spec.get("purpose")) in (
+                ("ART-MODE-04","RC23 isolated philosophy/editor/judge audit"),
+                ("PROJECTD-LIFECYCLE-BATCH","PROJECTD lifecycle batch or explicit relation audit"))
+            and spec.get("max_turns") == 1 and spec.get("tools") == []
+            and spec.get("drive_tools") is False and not spec.get("repo")):
+        return spec
+    # Names in a locked PROJECTD reading are quoted corpus, not search orders.
+    if (not hit["declared"] and spec.get("ticket") == "ART-MODE-04"
+            and spec.get("purpose") == "RC23 isolated D21"
+            and spec.get("agent") == "cursor" and spec.get("agent_locked") is True
+            and spec.get("mode") == "audit" and kind in ("reasoning", "extraction")
+            and spec.get("max_turns") == 1 and spec.get("tools") == []
+            and spec.get("drive_tools") is False and not spec.get("repo")):
+        return spec
+    # The board's fixed-corpus reasoning cards cite Indago as provenance.
+    # Reinterpreting those citations as a search recursively launches another hunt.
+    if (not hit["declared"] and kind == "reasoning" and spec.get("mode") == "audit"
+            and spec.get("ticket") == "SWARM-KANBAN-V1-001" and spec.get("max_turns") == 1
+            and spec.get("direct") is True and spec.get("agent") in ("mai", "tyumgu")
+            and re.fullmatch(r"swarm:[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+", str(spec.get("purpose") or ""))):
+        return spec
     if kind == "organ":
         if not hit["declared"]:
             return spec
@@ -251,11 +274,50 @@ def apply_intake(spec: dict[str, Any], internal: bool = False) -> dict[str, Any]
     return out
 
 
+# The hunting engine is a runtime of its own (owner 2026-12-24: call it directly, not through C:\\projects\\indago).
+RUNTIME = Path(os.environ.get("INDAGO_RUNTIME_HOME", r"C:\projects\pantheon-runtimes"))
+RUNTIME_PYTHON = os.environ.get("INDAGO_RUNTIME_PYTHON",
+                                r"C:\Users\<user>\AppData\Local\Programs\Python\Python314\python.exe")
+HUNTS_HOME = os.environ.get("INDAGO_HUNTS", r"C:\AI\llm\pantheon-runtimes\indago-hunts")
+_TASK_ID = re.compile(r"(?<![\w-])(?:[A-Z][A-Z0-9]+(?:_[A-Z0-9]+){2,}|[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+-\d+)(?![\w-])", re.ASCII)
+
+
+def _order_text(prompt: str, spec: dict[str, Any]) -> str | None:
+    """The caller's question or JSON case for the runtime. None: the order names a task of the Drive list, which only
+    the old port can read, or INDAGO_HUB_ROUTE=port asks for the old way."""
+    if os.environ.get("INDAGO_HUB_ROUTE") == "port" or spec.get("offline") or spec.get("task") or spec.get("hunt_task"):
+        return None
+    case = spec.get("case") if spec.get("case") is not None else spec.get("hunt_case")
+    if case not in (None, ""):
+        return json.dumps(case, ensure_ascii=False) if isinstance(case, dict) else str(case)
+    if query := str(spec.get("query") or spec.get("hunt_query") or "").strip():
+        return query
+    text = prompt.strip()
+    if text.startswith("{"):
+        return text
+    return None if _TASK_ID.search(text) else text
+
+
+def is_direct(spec: dict[str, Any] | None, prompt_file: Path) -> bool:
+    return not is_fulltext(spec) and _order_text(prompt_file.read_text(encoding="utf-8"), spec or {}) is not None
+
+
 def hunt_argv(spec: dict[str, Any], prompt_file: Path) -> list[str]:
-    """``python -m indago_port hunt`` plus typed flags. Prompt file is the target text."""
+    """The runtime's ``order`` command; the old ``python -m indago_port hunt`` for a task id of the Drive list."""
     if is_fulltext(spec):
         return fulltext_argv(spec, prompt_file)
     prompt = prompt_file.read_text(encoding="utf-8")
+    text = _order_text(prompt, spec)
+    if text is not None:
+        # Job-owned path only. Never take a file path from a submitted spec.
+        dest = prompt_file.with_name("indago-query.txt")
+        dest.write_bytes(_field(text, "query", 24000).encode("utf-8"))
+        argv = [RUNTIME_PYTHON, "-m", "pantheon_runtimes.runtimes.indago", "--home", HUNTS_HOME,
+                "order", "--query-file", str(dest.resolve())]
+        for key, flag in (("waves", "--waves"), ("max_total", "--max-total")):
+            if spec.get(key) not in (None, ""):
+                argv += [flag, str(int(spec[key]))]
+        return argv + ["--wait-lease", str(WAIT_LEASE_S)]
     target = classify_prompt(prompt, spec)
     argv = [sys.executable, "-m", "indago_port", "hunt"]
     if target.get("error"):
@@ -274,6 +336,14 @@ def hunt_argv(spec: dict[str, Any], prompt_file: Path) -> list[str]:
         argv += ["--query", target["query"]]
     else:
         argv += ["--query", prompt.strip() or ""]
+    if "--query" in argv:
+        pos = argv.index("--query")
+        query = _field(argv[pos + 1], "query", 24000)
+        if len(query) > 4000:
+            # Job-owned path only. Never take a file path from a submitted spec.
+            dest = prompt_file.with_name("indago-query.txt")
+            dest.write_bytes(query.encode("utf-8"))
+            argv[pos:pos + 2] = ["--query-file", str(dest.resolve())]
     waves = spec.get("waves")
     if waves not in (None, ""):
         argv += ["--waves", str(int(waves))]
@@ -285,7 +355,7 @@ def hunt_argv(spec: dict[str, Any], prompt_file: Path) -> list[str]:
         argv += ["--max-total", str(int(total))]
     # hunts queue behind the one running hunt instead of failing LEASE_BUSY (2026-12-03: 3 jobs died in 1-4 s)
     if "--wait-lease" not in argv:
-        argv += ["--wait-lease", str(int(os.environ.get("INDAGO_WAIT_LEASE_S", "1200")))]
+        argv += ["--wait-lease", str(WAIT_LEASE_S)]
     # owner 2026-12-09: up to 3 plain hunts side by side (Indago lease slots); extra hunts still queue via --wait-lease
     if "--slots" not in argv:
         argv += ["--slots", str(max(1, int(os.environ.get("INDAGO_HUNT_SLOTS", "3"))))]
@@ -296,8 +366,8 @@ def hunt_argv(spec: dict[str, Any], prompt_file: Path) -> list[str]:
     return argv
 
 
-def pythonpath() -> str:
-    return str(INDAGO_PORT)
+def pythonpath(direct: bool = False) -> str:
+    return str(RUNTIME if direct else INDAGO_PORT)
 
 
 def parse_hunt_stdout(text: str) -> dict[str, Any] | None:
@@ -351,6 +421,9 @@ def interpret_run(folder: Path, exit_code: int | None, launch_status: str,
         "hunt": hunt, "degradations": degr, "models_used": models, "hunt_id": hunt_id,
         "launch_status": launch_status, "exit_code": exit_code,
     }
+    if (hunt or {}).get("engine", {}) and isinstance(hunt.get("engine"), dict) and hunt["engine"].get("name") == "forest":
+        base["forest"] = {"counts": hunt.get("counts") or {}, "stats": hunt.get("evidence_stats") or {},
+                          "stop": hunt.get("stop_reason"), "version": hunt["engine"].get("version")}
     abnormal = _abnormal_launch(launch_status)
     if abnormal:
         extra = [f"LAUNCH_{abnormal}"]
@@ -384,6 +457,10 @@ def interpret_run(folder: Path, exit_code: int | None, launch_status: str,
             "quality": NO_DELIVERABLE, "evidence": NO_DELIVERABLE,
             "reason_codes": reasons + ["NO_HUNT_ID"], "hunt_id": None,
         }
+    if status == "PASS" and "forest" in base and not base["forest"]["counts"].get("read"):
+        return {**base, "state": "SUCCEEDED", "reason": "Forest finished without reading evidence",
+                "quality": "DEGRADED", "evidence": "HUNT_PARTIAL",
+                "reason_codes": reasons + ["NO_READING_CARDS"], "degradations": degr + ["NO_READING_CARDS"]}
     if status == "PASS":
         return {
             **base, "state": "SUCCEEDED", "reason": "indago-hunt PASS",
@@ -403,6 +480,34 @@ def interpret_run(folder: Path, exit_code: int | None, launch_status: str,
     }
 
 
+# Mirrors indago_port.config. Do not apply these windows to fulltext jobs.
+HUNT_LIMITS = {"waves": (1, 70), "wave_timeout": (30, 7200), "max_total": (45, 172800)}
+# A hunt ordered without numbers is a whole one (owner 2026-12-24): 3 h of waves plus the closing part.
+DEFAULT_TOTAL_S = 12600
+# Hunts go one at a time; the next one waits for a whole hunt, and the wait is not taken from its own time.
+WAIT_LEASE_S = int(os.environ.get("INDAGO_WAIT_LEASE_S", "14400"))
+OVERHEAD_S = WAIT_LEASE_S + 60
+MAX_WALL_S = HUNT_LIMITS["max_total"][1] + OVERHEAD_S
+
+
+def _field(value, key, cap):
+    text = str(value)
+    if len(text) > cap:
+        if key in ("query", "hunt_query"):
+            raise ValueError(f"indago-hunt {key} QUERY_TOO_LONG: {len(text)} > {cap}")
+        raise ValueError(f"indago-hunt {key} exceeds {cap} characters; shorten explicitly")
+    return text
+
+
+def validate_target(spec: dict[str, Any]) -> None:
+    """Do not queue a legacy-port job that can only return AMBIGUOUS_HUNT_TARGET."""
+    if is_fulltext(spec):
+        return
+    prompt = str(spec.get("prompt") or "").strip()
+    if _order_text(prompt, spec) is None and classify_prompt(prompt, spec).get("error") == "AMBIGUOUS_HUNT_TARGET":
+        raise ValueError("AMBIGUOUS_HUNT_TARGET: supply a Drive task alone, an explicit query or a structured case")
+
+
 def hunt_fields(spec: dict[str, Any]) -> dict[str, Any]:
     """Optional typed fields stored on the job spec."""
     out: dict[str, Any] = {}
@@ -410,32 +515,37 @@ def hunt_fields(spec: dict[str, Any]) -> dict[str, Any]:
         out["fulltext"] = fulltext_request(spec)  # whitelisted, typed; the hunt fields below do not apply
         return out
     if spec.get("query"):
-        out["query"] = str(spec["query"])[:4000]
+        out["query"] = _field(spec["query"], "query", 24000)
     if spec.get("task"):
         out["task"] = str(spec["task"])[:200]
     if spec.get("hunt_task"):
         out["task"] = str(spec["hunt_task"])[:200]
     if spec.get("hunt_query"):
-        out["query"] = str(spec["hunt_query"])[:4000]
-    for key, lo, hi in (("waves", 1, 5), ("wave_timeout", 30, 900), ("max_total", 45, 3600)):
+        out["query"] = _field(spec["hunt_query"], "hunt_query", 24000)
+    for key, (lo, hi) in HUNT_LIMITS.items():
         if spec.get(key) in (None, ""):
             continue
-        try:
-            out[key] = max(lo, min(hi, int(spec[key])))
-        except (TypeError, ValueError):
-            pass
+        value = spec[key]
+        if not str(value).isascii() or not str(value).isdigit() or not lo <= int(value) <= hi:
+            raise ValueError(f"indago-hunt {key} must be an integer in {lo}..{hi}")
+        out[key] = int(value)
     if spec.get("offline") is True:
         out["offline"] = True
     if spec.get("force") is True:
         out["force"] = True
     case = spec.get("case") if spec.get("case") is not None else spec.get("hunt_case")
     if isinstance(case, dict) and case.get("case_id") and case.get("name"):
+        for key, cap in (("aliases", 16), ("known_links", 16), ("questions", 16), ("search_wave", 8)):
+            values = case.get(key) or []
+            if not isinstance(values, list) or len(values) > cap:
+                raise ValueError(f"indago-hunt {key} must be an array of at most {cap} entries")
         out["case"] = {
-            "case_id": str(case["case_id"])[:200],
-            "name": str(case["name"])[:400],
-            "aliases": [str(a)[:200] for a in (case.get("aliases") or [])][:16],
-            "known_links": [str(a)[:400] for a in (case.get("known_links") or [])][:16],
-            "questions": [str(a)[:400] for a in (case.get("questions") or [])][:16],
+            "case_id": _field(case["case_id"], "case_id", 200),
+            "name": _field(case["name"], "name", 400),
+            "aliases": [_field(a, "aliases", 200) for a in (case.get("aliases") or [])][:16],
+            "known_links": [_field(a, "known_links", 400) for a in (case.get("known_links") or [])][:16],
+            "questions": [_field(a, "questions", 400) for a in (case.get("questions") or [])][:16],
             "search_wave": list(case.get("search_wave") or [])[:8],
+            **({"without": case["without"]} if case.get("without") else {}),
         }
     return out

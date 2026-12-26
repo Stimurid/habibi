@@ -57,11 +57,17 @@ T: dict[str, Any] = {
     "d_free_gb_min": 100.0,
     "temp_gb_max": 20.0,
     # 8. process / memory pressure
-    "procs_max": 150,                   # python + pythonw + node
+    "procs_max": 400,                   # python + pythonw + node. Was 150, an agent number without owner words (219 were normal on 2026-12-25 and the lamp stood red); a real leak shows in free commit memory, this is only a far tripwire
     "commit_free_gb_min": 4.0,          # free commit (Win32_OperatingSystem.FreeVirtualMemory)
     # cadence of the sampler
     "fast_every_s": 60,
-    "slow_every_s": 1800,               # SMART and %TEMP% size
+    "slow_every_s": 86400,              # SMART: once a day (owner 2026-12-26; a drive wears over days, rates need >= 20 h of history anyway)
+    "temp_every_s": 86400,              # %TEMP% size: at most one walk a day (owner 2026-12-24), last value kept in alarm-state.json
+    "temp_check_s": 3600,               # how often the temp thread checks whether a day has passed
+    "temp_red_check_s": 60,             # while the %TEMP% lamp is on: look at free disk space (one cheap call) this often ...
+    "temp_freed_gb": 1.0,               # ... and walk again out of schedule once this much was freed since the last walk ...
+    "temp_settled_gb": 0.2,             # ... and the cleanup has stopped freeing (less than this since the previous look)
+    "temp_red_every_s": 1800,           # out-of-schedule walks are at least this far apart
     "stale_sample_s": 300,              # a sample older than this is reported as "measurement stale", itself a reason
 }
 
@@ -140,8 +146,8 @@ def evaluate(m: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     r: list[dict[str, str]] = []
 
-    def add(code: str, text: str) -> None:
-        r.append({"code": code, "text": text})
+    def add(code: str, text: str, do: str = "") -> None:   # text: what happened; do: what the owner should do (plain words)
+        r.append({"code": code, "text": text, "do": do})
 
     # 1. disks. Legacy C-only fields stay accepted so old snapshots/tests remain readable.
     rates = m.get("disk_rates") if isinstance(m.get("disk_rates"), dict) else {
@@ -154,43 +160,43 @@ def evaluate(m: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
         rate_rec = rates.get(letter) or {}
         rate, span = rate_rec.get("mb_s"), rate_rec.get("span_s") or 0
         if rate is not None and span >= T["disk_min_span_s"] and rate > T["disk_write_mb_s"]:
-            add(suffix + "disk_write", f"запись на {letter}: {rate:.0f} МБ/с в среднем за {span / 60:.0f} мин (≈{rate * 86400 / 1e6:.1f} ТБ/сут), порог {T['disk_write_mb_s']:.0f} МБ/с")
+            add(suffix + "disk_write", f"Диск {letter}: что-то без остановки пишет: {rate:.0f} МБ/с уже {span / 60:.0f} мин (≈{rate * 86400 / 1e6:.1f} ТБ/сут). Диск изнашивается.", "Напиши агенту: «найди, кто пишет на диск, и останови».")
         s = smarts.get(letter) or {}
         if s:
             if (s.get("crit") or 0) != 0:
-                add(suffix + "smart_critical", f"SMART {letter}: Critical Warning = 0x{int(s['crit']):02x}")
+                add(suffix + "smart_critical", f"Диск {letter}: сообщает о критической неисправности (код 0x{int(s['crit']):02x}).", "Сегодня же скопируй важное с этого диска: он может отказать.")
             if s.get("media_err") is not None and s["media_err"] > T["smart_media_errors_max"]:
-                add(suffix + "smart_media", f"SMART {letter}: Media and Data Integrity Errors = {s['media_err']}")
+                add(suffix + "smart_media", f"Диск {letter}: появились ошибки данных ({s['media_err']}).", "Сегодня же скопируй важное с этого диска: он начал портиться.")
             if s.get("spare") is not None and s["spare"] < T["smart_spare_min_pct"]:
-                add(suffix + "smart_spare", f"SMART {letter}: Available Spare {s['spare']}% (норма {T['smart_spare_min_pct']}%)")
+                add(suffix + "smart_spare", f"Диск {letter}: начал тратить запасные ячейки, осталось {s['spare']}%.", "Проверь, что важное с диска есть в копии. Диск пора планировать на замену.")
         sr = smart_rate_map.get(letter) or {}
         if sr.get("tb_per_day") is not None and sr["tb_per_day"] > T["smart_tb_per_day"]:
-            add(suffix + "smart_write", f"SMART {letter}: записано {sr['tb_per_day']:.1f} ТБ/сут за {sr['span_h']:.0f} ч, порог {T['smart_tb_per_day']:g}")
+            add(suffix + "smart_write", f"Диск {letter}: за {sr['span_h']:.0f} ч на него записывали по {sr['tb_per_day']:.1f} ТБ в сутки. Диск изнашивается.", "Напиши агенту: «найди, кто пишет на диск, и останови».")
         if sr.get("pct_per_day") is not None and sr["pct_per_day"] > T["smart_pct_used_per_day"]:
-            add(suffix + "smart_wear", f"износ {letter}: +{sr['pct_delta']} п.п. за {sr['span_h']:.0f} ч (Percentage Used {s.get('pct_used', '?')}%), порог {T['smart_pct_used_per_day']} п.п./сут")
+            add(suffix + "smart_wear", f"Диск {letter}: быстро изнашивается, +{sr['pct_delta']}% ресурса за {sr['span_h']:.0f} ч (всего израсходовано {s.get('pct_used', '?')}%).", "Напиши агенту: «найди, кто пишет на диск, и останови».")
     # 2. supervisor
     sup = m.get("supervisor") or {}
     if sup:
         upd = _utc(sup.get("updated_at"))
         age = (now - upd).total_seconds() if upd else None
         if sup.get("status") != "RUNNING":
-            add("supervisor", f"супервизор: статус {sup.get('status') or 'нет'}")
+            add("supervisor", f"Хаб не работает (состояние {sup.get('status') or 'неизвестно'}): задачи агентам не выполняются.", "Напиши агенту: «разберись с тревогой на панели».")
         elif age is None or age > T["supervisor_stale_s"]:
-            add("supervisor_stale", f"супервизор молчит {'?' if age is None else int(age)} с (порог {T['supervisor_stale_s']} с)")
+            add("supervisor_stale", f"Хаб завис: молчит {'?' if age is None else int(age)} с. Задачи агентам могут не выполняться.", "Подожди пару минут. Если не прошло, напиши агенту: «перезапусти хаб».")
     # 3. tasks
     for name, state in (m.get("tasks") or {}).items():
         if state in ("Disabled", "Missing"):
-            add("task_" + name, f"задача {name}: {'выключена' if state == 'Disabled' else 'нет такой'}")
+            add("task_" + name, f"Выключен автозапуск {name}: после сбоя он сам не поднимется.", "Напиши агенту: «разберись с тревогой на панели».")
     # 4. facade
     if m.get("facade_health") is not None and m["facade_health"] != 200:
-        add("facade_health", f"фасад ChatGPT :8766/health ответил {m['facade_health'] or 'ничего'}")
+        add("facade_health", f"Вход в хаб из ChatGPT не отвечает (ответ: {m['facade_health'] or 'нет'}).", "Напиши агенту: «разберись с тревогой на панели».")
     if m.get("funnel_ok") is False:
-        add("facade_funnel", f"tailscale funnel status без {T['facade_funnel_target']}")
+        add("facade_funnel", "ChatGPT не может достучаться до хаба снаружи: нет канала Tailscale.", "Напиши агенту: «разберись с тревогой на панели».")
     ch = _utc(m.get("facade_restarted_at"))
     if ch and (now - ch).total_seconds() < T["facade_restart_hold_s"]:
-        add("facade_restart", f"фасад mcp_remote.py перезапущен не хабом в {ch.astimezone().strftime('%H:%M')}")
+        add("facade_restart", f"Вход из ChatGPT перезапустил кто-то помимо хаба в {ch.astimezone().strftime('%H:%M')}.", "Делать ничего не нужно.")
     if m.get("facade_running") is False:
-        add("facade_down", "процесса mcp_remote.py нет")
+        add("facade_down", "Вход в хаб из ChatGPT выключен.", "Напиши агенту: «разберись с тревогой на панели».")
     # 5. mass interruptions
     bad = m.get("recent_bad") or []
     if len(bad) >= T["mass_fail_count"]:
@@ -200,30 +206,30 @@ def evaluate(m: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
             if why.get(j):
                 causes[why[j]] = causes.get(why[j], 0) + 1
         cause = "; причины: " + ", ".join(f"{c} ×{n}" for c, n in sorted(causes.items(), key=lambda kv: -kv[1])[:3]) if causes else ""
-        add("mass_fail", f"{len(bad)} задач оборвались за {T['mass_fail_window_s'] // 60} мин: " + ", ".join(bad[:5]) + cause)
+        add("mass_fail", f"Сразу {len(bad)} задач агентов оборвались за {T['mass_fail_window_s'] // 60} мин: " + ", ".join(bad[:5]) + cause, "Напиши агенту: «разбери, почему оборвались задачи».")
     # 6. junction
     if m.get("root_link"):
-        add("root_link", f"{T['runtime_root']} стал ссылкой ({m['root_link']})")
+        add("root_link", f"Рабочую папку хаба подменили ссылкой: {T['runtime_root']} ведёт в {m['root_link']}.", "Напиши агенту: «разберись с тревогой на панели».")
     # 7. space
     for letter, cfg in DRIVES.items():
         value, threshold = free_map.get(letter), T[cfg["free_gb_min"]]
         if value is not None and value < threshold:
             add(("c_free" if letter == "C" else letter.lower() + "_free"),
-                f"на {letter}: свободно {value:.0f} ГБ (порог {threshold:.0f})")
+                f"Мало места на диске {letter}: свободно {value:.0f} ГБ, тревога ниже {threshold:.0f}.", "Напиши агенту: «освободи место на диске».")
     if m.get("temp_gb") is not None and m["temp_gb"] > T["temp_gb_max"]:
-        add("temp_size", f"%TEMP% занимает {m['temp_gb']:.0f} ГБ (порог {T['temp_gb_max']:.0f})")
+        add("temp_size", f"Временные файлы разрослись: {m['temp_gb']:.0f} ГБ.", "Напиши агенту: «почисти временные файлы».")
     # 8. pressure
     if m.get("procs") is not None and m["procs"] > T["procs_max"]:
-        add("procs", f"процессов python+node {m['procs']} (порог {T['procs_max']})")
+        add("procs", f"Запущено много программ агентов: {m['procs']} (обычно меньше {T['procs_max']}).", "Делать ничего не нужно. Если компьютер тормозит, напиши агенту: «найди зависшие процессы».")
     if m.get("commit_free_gb") is not None and m["commit_free_gb"] < T["commit_free_gb_min"]:
-        add("commit", f"свободного commit {m['commit_free_gb']:.1f} ГБ (порог {T['commit_free_gb_min']:g})")
+        add("commit", f"Заканчивается память: осталось {m['commit_free_gb']:.1f} ГБ.", "Делать ничего не нужно, хаб сам запускает меньше задач. Если что-то вылетает, закрой лишние вкладки Chrome.")
     # the lamp must not stay green because the sampler died
     at = _utc(m.get("sampled_at"))
     started_at = _utc(m.get("sampler_started_at"))
     stale = at and (now - at).total_seconds() > T["stale_sample_s"]
     never_started = not at and started_at and (now - started_at).total_seconds() > T["stale_sample_s"]
     if m.get("sampler_started") and (stale or never_started):
-        add("sampler_stale", "замеры аварии не обновлялись " + ("ни разу" if not at else f"{int((now - at).total_seconds() // 60)} мин"))
+        add("sampler_stale", "Панель не проверяет компьютер: замеры " + ("ни разу не пришли" if not at else f"не обновлялись {int((now - at).total_seconds() // 60)} мин") + ". Показаниям ниже верить нельзя.", "Напиши агенту: «разберись с тревогой на панели».")
     return {"ok": not r, "reasons": r}
 
 
@@ -319,7 +325,7 @@ def _save_state(root: Path, state: dict[str, Any]) -> None:
 def _dir_size(path: Path, cache: dict[str, tuple[int, int, list[str]]] | None = None) -> int:
     """Total size of the files under `path`. With `cache` ({dir: (mtime_ns, size of its own files, subdirs)}) a directory whose mtime did not
     change is not listed again (2026-12-02: %TEMP% had ~112k top-level entries and the walk took minutes of a core every round). A file that
-    grows in place does not touch its directory's mtime: callers drop the cache now and then (see _temp_size)."""
+    grows in place does not touch its directory's mtime: a cache must be dropped now and then (the sampler walks without one, once a day, see _temp_round)."""
     total, stack, fresh = 0, [str(path)], {}
     while stack:
         d = stack.pop()
@@ -358,17 +364,75 @@ def _dir_size(path: Path, cache: dict[str, tuple[int, int, list[str]]] | None = 
     return total
 
 
-TEMP_FULL_RESCAN_S = 6 * 3600          # files grown in place are counted at the latest after this long
-_DIR_CACHE: dict[str, tuple[int, int, list[str]]] = {}
-_DIR_CACHE_RESET: list[float] = []     # monotonic time of the last full walk
+def _last_temp(state: dict[str, Any]) -> dict[str, Any]:
+    """The last %TEMP% size kept in alarm-state.json, so a restarted supervisor shows it at once instead of walking."""
+    t = state.get("temp") if isinstance(state.get("temp"), dict) else {}
+    if isinstance(t.get("gb"), (int, float)) and t.get("at"):
+        return {"temp_gb": float(t["gb"]), "temp_gb_at": str(t["at"])}
+    return {}
 
 
-def _temp_size(path: Path) -> int:
-    now = time.monotonic()
-    if not _DIR_CACHE_RESET or now - _DIR_CACHE_RESET[0] > TEMP_FULL_RESCAN_S:
-        _DIR_CACHE.clear()
-        _DIR_CACHE_RESET[:] = [now]
-    return _dir_size(path, _DIR_CACHE)
+def _background_priority() -> None:
+    """Lowest CPU and I/O priority for the calling thread (Windows THREAD_MODE_BACKGROUND_BEGIN); no-op elsewhere."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.SetThreadPriority(k32.GetCurrentThread(), 0x00010000)
+    except Exception:  # noqa: BLE001 - a normal-priority walk is still correct
+        pass
+
+
+def _temp_freed(state: dict[str, Any], age_s: float, free_gb: float | None, prev_free_gb: float | None) -> bool:
+    """True when a red %TEMP% value is worth measuring before its daily turn: a cleanup freed disk space and has finished (2026-12-24: the
+    owner cleaned 7.5 GB and the lamp would have stayed on until the next day). Keeps the lowest free space seen since the walk in `state`."""
+    t = state["temp"]
+    if t["gb"] <= T["temp_gb_max"] or free_gb is None:
+        return False
+    if "free_gb" not in t:             # saved before free space was recorded: nothing to compare with, measure once
+        return True
+    low = t["free_gb"] = free_gb if t["free_gb"] is None else min(t["free_gb"], free_gb)
+    return (age_s >= T["temp_red_every_s"] and free_gb - low >= T["temp_freed_gb"]
+            and prev_free_gb is not None and free_gb - prev_free_gb < T["temp_settled_gb"])
+
+
+def _temp_round(root: Path, state: dict[str, Any], path: Path, now: datetime | None = None,
+                free_gb: float | None = None, prev_free_gb: float | None = None) -> dict[str, Any]:
+    """%TEMP% size at most once per T["temp_every_s"] (2026-12-24: a cold walk of ~700k directories after every supervisor restart burned a
+    full core for minutes, twice that morning). A younger saved value is returned as is, unless a cleanup made a red one
+    out of date (_temp_freed); otherwise one walk, saved with its time and the free disk space at its start."""
+    now = now or datetime.now(timezone.utc)
+    last = _last_temp(state)
+    at = _utc(last.get("temp_gb_at")) if last else None
+    if at:
+        age = (now - at).total_seconds()
+        if age < T["temp_every_s"] and not _temp_freed(state, age, free_gb, prev_free_gb):
+            return last
+    gb = _dir_size(path) / 1e9
+    state["temp"] = {"gb": gb, "at": now.isoformat(), "free_gb": free_gb}
+    _save_state(root, state)
+    return {"temp_gb": gb, "temp_gb_at": now.isoformat()}
+
+
+def _temp_loop(root: Path, state: dict[str, Any]) -> None:
+    _background_priority()
+    path = Path(os.environ.get("TEMP") or r"C:\Windows\Temp")
+    prev = None
+    while True:
+        try:
+            free = shutil.disk_usage(path).free / 1e9
+        except OSError:
+            free = None
+        try:
+            m = _temp_round(root, state, path, free_gb=free, prev_free_gb=prev)
+            with _lock:
+                _M.update(m)
+        except Exception:  # noqa: BLE001 - the panel keeps the last value with its age
+            pass
+        prev = free
+        red = _last_temp(state).get("temp_gb", 0) > T["temp_gb_max"]
+        time.sleep(T["temp_red_check_s"] if red else T["temp_check_s"])
 
 
 def _fast(root: Path, state: dict[str, Any]) -> dict[str, Any]:
@@ -459,11 +523,7 @@ def _slow(root: Path, state: dict[str, Any]) -> dict[str, Any]:
             m["smart_by_drive"], m["smart_rates_by_drive"] = smarts, rates
             if "C" in smarts:
                 m["smart"], m["smart_rates"] = smarts["C"], rates.get("C", {})
-            # Publish drive health immediately; the following cold %TEMP% walk can take minutes.
-            with _lock:
-                _M.update(m)
-    m["temp_gb"] = _temp_size(Path(os.environ.get("TEMP") or r"C:\Windows\Temp")) / 1e9
-    return m
+    return m                       # %TEMP% size: its own daily background thread (_temp_loop)
 
 
 def _loop(root: Path, state: dict[str, Any], part: Any, every: float) -> None:
@@ -485,9 +545,12 @@ def start(root: Path) -> None:
         return
     _started.set()
     _started_at = datetime.now(timezone.utc)
-    state = _load_state(root)   # shared: the fast part owns "facade", the slow part owns "smart"
+    state = _load_state(root)   # shared: the fast part owns "facade", the slow part owns "smart", the temp part owns "temp"
+    with _lock:
+        _M.update(_last_temp(state))   # the last %TEMP% size is on the panel at once, no walk after a restart
     threading.Thread(target=_loop, args=(root, state, _fast, T["fast_every_s"]), name="alarm-sampler", daemon=True).start()
     threading.Thread(target=_loop, args=(root, state, _slow, T["slow_every_s"]), name="alarm-sampler-slow", daemon=True).start()
+    threading.Thread(target=_temp_loop, args=(root, state), name="alarm-temp-size", daemon=True).start()
 
 
 def view(root: Path) -> dict[str, Any]:
@@ -503,7 +566,7 @@ def view(root: Path) -> dict[str, Any]:
             m["supervisor"] = {"status": None}
         out = evaluate(m)
         out["measured"] = {k: m.get(k) for k in ("sampled_at", "disk_rates", "free_gb", "smart_by_drive", "smart_rates_by_drive",
-                                                        "disk_mb_s", "disk_span_s", "c_free_gb", "temp_gb", "procs",
+                                                        "disk_mb_s", "disk_span_s", "c_free_gb", "temp_gb", "temp_gb_at", "procs",
                                                         "commit_free_gb", "facade_health", "funnel_ok", "smart", "smart_rates")}
         out["thresholds"] = {k: v for k, v in T.items() if isinstance(v, (int, float))}
         return out

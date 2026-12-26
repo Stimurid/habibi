@@ -21,7 +21,7 @@ tiers:
       Локальный поиск токенов / символов / grep-level inspection. Всё что
       может быть ответом "где в коде" или "есть ли упоминание". Опус/Сонет
       на это тратить нельзя.
-    primary: { profile: control }  # phi4-mini:3.8b, 132 tok/s
+    primary: { profile: general }  # local Qwen4
     fallback: []
     budget_hint:
       max_output_tokens: 512
@@ -32,7 +32,7 @@ tiers:
     description: >
       Boilerplate: getter/setter, rename, docstring, тривиальный тест,
       copy-paste adaptation. Короткие ответы.
-    primary: { profile: general }  # qwen3.5:9b local
+    primary: { profile: general }  # local Qwen4
     fallback:
       - { provider: openclaw_gateway, model_hint: free_tier }  # TBD after Phase 2 openclaw models list
       - { provider: minimax, model: "MiniMax-M3" }
@@ -49,7 +49,6 @@ tiers:
     primary: { provider: codex_cli, model: codex-auto }
     fallback:
       - { provider: cursor_agent, model: cursor-auto }  # Phase 5B when available
-      - { profile: code }  # ollama qwen2.5-coder:14b
     budget_hint:
       max_output_tokens: 2048
       timeout_seconds: 300
@@ -62,7 +61,7 @@ tiers:
     primary: { provider: cursor_agent, model: cursor-sonnet-4.6 }  # Phase 5B
     fallback:
       - { provider: tyumgu, model: "qwen3.8-27b-w4a16-awq" }
-      - { profile: reasoning }  # ollama qwen3.5:9b think:true
+      - { profile: reasoning }  # local Qwen4, think
     budget_hint:
       max_output_tokens: 4096
       timeout_seconds: 600
@@ -85,9 +84,8 @@ tiers:
     description: >
       Чувствительные данные (ключи, персональные). НИ ПРИ КАКИХ УСЛОВИЯХ
       не выпускать наружу. Policy enforces local-only.
-    primary: { profile: reasoning }  # ollama qwen3.5:9b
-    fallback:
-      - { profile: code }  # ollama qwen2.5-coder:14b
+    primary: { profile: reasoning }  # local Qwen4, think
+    fallback: []
     budget_hint:
       max_output_tokens: 4096
       timeout_seconds: 600

@@ -22,7 +22,7 @@ import job_tools  # noqa: E402
 import executor as ex  # noqa: E402
 from test_executor import ExecBase  # noqa: E402
 
-DOC = "1DtPuyY3IJDluQUxyn7_5hlGOPM0yJidyBo6t9X5kLAY"
+DOC = "1ExampleDocIdExampleDocIdExampleDocId0000000"
 ZIP = "1ZipIdAbCdEfGhIjKlMnOpQrStUvW"
 FOLDER = "1FolderIdAbCdEfGhIjKlMnOpQrSt"
 BAD = "1BrokenIdBrokenIdBrokenIdBroken"

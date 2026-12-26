@@ -53,7 +53,7 @@ class StrictLoopTests(unittest.TestCase):
 
     def test_b18_adapter_is_pipeline_equivalent(self):
         spec = {"order_id": self.oid, "step_id": "author", "fix_cycles_left": 1,
-                "agent": "codex", "repo": "repo", "ref": "HEAD"}
+                "agent": "codex", "agent_locked": True, "repo": "repo", "ref": "HEAD"}   # a router-picked author gets an auto-routed fix (bug-01MA5KB2NV8N)
         tests = {"verdict": "FAIL", "commands": [{"name": "unit", "exit": 1, "output_tail": "broken"}]}
         calls = []
         def read(path):

@@ -45,8 +45,7 @@ and the order brief)", "role": "implement|fix|review|analyze|plan|classify", "de
 Rules: at most 10 moves; each move small enough for a cheap model (about 15 minutes); ids unique; depends_on lists ids of earlier moves;
 moves with no dependency between them run in parallel, so use that for analysis/research; "branch" moves change the repository and must
 form ONE chain (each continues the previous branch move); the LAST move must be role review (assemble and verify everything above it).
-State acceptance checks inside the prompts. "agent" is an optional hint: simple workers may use openrouter (free models, small output, strict format) or
-opencode (MiniMax); the final review should be on a DIFFERENT agent than the workers; leave it out when unsure. FEASIBILITY FIRST: before the moves, check what the goal needs that may not exist yet or cannot answer during a run (an actor or agent that must reply or approve, a file, access, a running service). Never plan a move that waits for something that is not there: either make an early move that prepares it, or plan the work as "can be produced, cannot be verified here": say in notes exactly what cannot be checked and who has to check it. Open questions with your default answers belong in notes and are an acceptable outcome. If the goal is too vague to plan, answer {"moves": [], "notes": "what is missing"}."""
+State acceptance checks inside the prompts. "agent" is an optional hint: respect caller restrictions and omit hints for voluntary selection; the final review should be on a DIFFERENT agent than the workers; leave it out when unsure. FEASIBILITY FIRST: before the moves, check what the goal needs that may not exist yet or cannot answer during a run (an actor or agent that must reply or approve, a file, access, a running service). Never plan a move that waits for something that is not there: either make an early move that prepares it, or plan the work as "can be produced, cannot be verified here": say in notes exactly what cannot be checked and who has to check it. Open questions with your default answers belong in notes and are an acceptable outcome. If the goal is too vague to plan, answer {"moves": [], "notes": "what is missing"}."""
 
 
 VERDICT_SUFFIX = ("End your answer with exactly one last line: REVIEW_VERDICT: PASS (everything above meets the goal) or REVIEW_VERDICT: FAIL "
@@ -296,6 +295,23 @@ def forecast(moves: list[dict[str, Any]], estimate: Callable[[dict[str, Any]], d
             "tokens": "not forecast: no per-job token record exists for every CLI"}
 
 
+def scoped_estimate(estimate, pool):
+    """Forecast inside the caller's pool. No forecast grants an assignment."""
+    if not pool:
+        return estimate
+
+    def bounded(move):
+        options = [estimate(dict(move, agent_hint=a)) for a in pool]
+        eligible = [e for e in options if e.get("agent") in pool
+                    and e.get("budget_state") not in ("exhausted", "red")]
+        if not eligible:
+            return dict(agent=None, model="", seconds=DEFAULT_SECONDS, basis="default",
+                        budget_state="exhausted", pool=pool)
+        return dict(max(eligible, key=lambda e: e.get("expected_seconds", e["seconds"])),
+                    pool=pool, advisory_only=True)
+    return bounded
+
+
 def create_plan(root: Path, req: dict[str, Any], submit: Callable[[Path, dict[str, Any]], str], goal_error: type[Exception]) -> dict[str, Any]:
     if len(str(req.get("goal") or "").strip()) < 20:
         raise goal_error("GOAL_REQUIRED")
@@ -314,11 +330,19 @@ def create_plan(root: Path, req: dict[str, Any], submit: Callable[[Path, dict[st
                "urgency": req.get("urgency"), "deliver_by": req.get("deliver_by")}
     if req.get("repo"):
         planner.update(repo=req["repo"], ref=req.get("ref"))
+    for k in ("swarm_pool","swarm_brief"):
+        if req.get(k):
+            planner[k]=req[k]
     planner = {k: v for k, v in planner.items() if v is not None}
     job = submit(root, planner)
     planner_spec_path = root / "jobs" / job / "spec.json"
     planner_spec = json.loads(planner_spec_path.read_text(encoding="utf-8")) if planner_spec_path.is_file() else {}
     criteria = normalize_acceptance_criteria(req.get("acceptance_criteria"))
+    if not planner_spec and req.get("repo"):
+        import swarm_native
+        preview=swarm_native.board_for(root,job).root/"request.json"
+        if preview.is_file():
+            planner_spec=json.loads(preview.read_text(encoding="utf8"))["swarm_call"]
     rec = {"schema": "AIYE_PLAN_v0.1", "plan_id": pid, "state": "PLANNING", "created_at": _utc(), "planner_job": job,
            "goal": req["goal"], "references": req.get("references") or [], "scenarios": req.get("scenarios") or [],
            "acceptance_criteria": criteria,
@@ -326,6 +350,9 @@ def create_plan(root: Path, req: dict[str, Any], submit: Callable[[Path, dict[st
            "ticket": req.get("ticket"), "client": req.get("client") or "PLAN",
            "urgency": req.get("urgency") or "now", "deliver_by": req.get("deliver_by"), "decision_id": req.get("decision_id"),
            "moves": [], "forecast": None, "errors": [], "jobs": {}}
+    for k in ("swarm_pool", "swarm_brief"):
+        if req.get(k):
+            rec[k] = req[k]
     _save(root, rec)
     return rec
 
@@ -353,7 +380,7 @@ def ingest(root: Path, plan_id: str, job_state: Callable[[str], str], job_answer
                 rec.update(state="PLAN_INVALID", errors=errors, moves=moves)
             else:
                 rec.update(state="PROPOSED", moves=moves, notes=str(obj.get("notes") or "")[:1000], errors=[],
-                           forecast=forecast(moves, estimate, parallel, rec["urgency"], rec.get("deliver_by")))
+                           forecast=forecast(moves, scoped_estimate(estimate, rec.get("swarm_pool")), parallel, rec["urgency"], rec.get("deliver_by")))
     rec["updated_at"] = _utc()
     _save(root, rec)
     return rec
@@ -446,11 +473,15 @@ def accept(root: Path, plan_id: str, submit: Callable[[Path, dict[str, Any]], st
     for m in rec["moves"]:
         deps = [jobs[d] for d in m["depends_on"]]
         spec: dict[str, Any] = {
-            "agent": m.get("agent_hint") or "auto", "kind": "code" if m["produces"] == "branch" else ("code-review" if m["role"] == "review" else "reasoning"),
+            "agent": ("auto" if (root/"swarm-live.enabled").is_file() and not (root/"swarm-v2.off").exists()
+                      else m.get("agent_hint") or "auto"), "kind": "code" if m["produces"] == "branch" else ("code-review" if m["role"] == "review" else "reasoning"),
             "role": m["role"], "prompt": brief + m["prompt"], "client": rec["client"], "ticket": rec["ticket"],
             "decision_id": rec["decision_id"], "order_id": plan_id, "step_id": m["id"], "purpose": m["title"][:200],
             "urgency": rec["urgency"], "deliver_by": rec["deliver_by"], "max_seconds": 900, "max_turns": 100,
         }
+        for k in ("swarm_pool", "swarm_brief"):
+            if rec.get(k):
+                spec[k] = rec[k]
         if deps:
             spec.update(after=deps[0], also_after=deps[1:], context_from_after=True)
         if m["produces"] == "branch":

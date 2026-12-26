@@ -53,16 +53,16 @@ def test_gate_expires_on_its_own():
 
 
 def test_provider_detection_by_host_and_model():
-    assert gates.provider_for_host("195.19.195.23") == "tyumgu"
+    assert gates.provider_for_host("192.0.2.50") == "tyumgu"
     assert gates.provider_for_host("NGW.devices.sberbank.ru") == "gigachat"
     assert gates.provider_for_host("api.giga.chat") == "gigachat"
     assert gates.provider_for_host("api.minimaxi.chat") is None
     assert gates.provider_for_model("gigachat/GigaChat-Max") == "gigachat"
     assert gates.provider_for_model("openai/qwen3.8-27b-w4a16-awq") is None
     assert gates.gate_for("gigachat/GigaChat-3-Ultra", "https://api.giga.chat/v1") == "gigachat"
-    assert gates.gate_for("openai/qwen3.8-27b-w4a16-awq", "http://195.19.195.23:8088/v1") == "tyumgu"
+    assert gates.gate_for("openai/qwen3.8-27b-w4a16-awq", "http://192.0.2.50:8088/v1") == "tyumgu"
     assert gates.gate_for("anthropic/claude-sonnet-5-5", "https://api.anthropic.com") == "anthropic_api"
-    assert gates.gate_for("ollama_chat/qwen3.5:9b", "http://127.0.0.1:11434") == "ollama"   # local Ollama is owner-gated since 2026-10-13
+    assert gates.gate_for("ollama_chat/some-local-model", "http://127.0.0.1:11434") == "ollama"   # local Ollama is owner-gated since 2026-10-13
     assert gates.provider_for_host("127.0.0.1") is None                                   # a host match would catch unrelated local services
     assert gates.provider_for_host("api-ai.mai.ru") == "mai"
     assert gates.provider_for_host("API.AI.MAI.RU") == "mai"

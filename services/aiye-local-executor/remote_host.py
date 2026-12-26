@@ -14,8 +14,10 @@ import threading
 import time
 from typing import Any
 
-# EXAMPLE HOSTS ONLY: 'lenovo' is a placeholder for the original author's laptop.
-# Add your own machines (ssh user, address, key, allowed CLIs) in <runtime-root>/hosts.json before use.
+# EXAMPLE HOSTS ONLY. 'lenovo', 'aorustim', 'server1', 'linux-box' are placeholders from the original author's network.
+# Replace them with your own machines (name, user, address, key, allowed roots) before use.
+# EXAMPLE HOSTS ONLY: placeholders for the original author's machines.
+# Add your own (ssh user, address, key, allowed CLIs) in <runtime-root>/hosts.json before use.
 DEFAULT_HOSTS = {
     "lenovo": {
         "ssh_user": "Owner", "mac": "00:00:5e:00:53:01",

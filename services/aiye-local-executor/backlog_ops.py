@@ -36,6 +36,8 @@ LOCK_WAIT = 60
 LOCK_STALE = 600
 HOOK_WAIT = 90
 SIMILAR_RATIO = 0.72
+NO_STAGE = "не распределено"   # owner 2026-12-24: every task has a stage of docs/PLAN.md; an idea without one says so
+STAGE_RX = re.compile(r"Этап:\s*([^·|\n]+)")
 
 Doc = Callable[..., dict[str, Any]]
 
@@ -195,9 +197,29 @@ def similar_items(text: str, title: str, task_id: str) -> list[dict[str, Any]]:
     return sorted(out, key=lambda x: -x["similarity"])[:5]
 
 
+def open_tasks(text: str) -> list[dict[str, Any]]:
+    """Open top-level checkbox tasks of a backlog with their stage: `Этап: X` on the task line or below it (up to the next task/heading)."""
+    out: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
+    for i, line in enumerate(text.split("\n"), 1):
+        m = re.match(r"^[-*]\s*\[([ xX~-])\]\s*(.+)$", line)
+        if m or re.match(r"^#{1,6}\s", line):
+            cur = None
+        if m and m.group(1) == " ":
+            body = m.group(2).strip()
+            word = body.split()[0].rstrip(":.,") if body.split() else ""
+            cur = {"line": i, "id": word if ID_RX.match(word) else body[:60], "stage": ""}
+            out.append(cur)
+        if cur is not None and not cur["stage"]:
+            s = STAGE_RX.search(line)
+            if s and s.group(1).strip().lower() != NO_STAGE:
+                cur["stage"] = s.group(1).strip()
+    return out
+
+
 def build_spec(task_id: str, title: str, spec_md: str, *, summary: str = "", problem: str = "", goals: str = "", scenarios: str = "",
                acceptance: str = "", constraints: str = "", priority: str = "", links: list[str] | None = None, origin: str = "",
-               caller: dict[str, str] | None = None) -> str:
+               stage: str = "", caller: dict[str, str] | None = None) -> str:
     body = (spec_md or "").strip()
     parts = []
     if not body.startswith("#"):
@@ -209,7 +231,7 @@ def build_spec(task_id: str, title: str, spec_md: str, *, summary: str = "", pro
                       ("Критерии приёмки", acceptance), ("Ограничения", constraints)):
         if val and val.strip() and val.strip()[:60].lower() not in low:
             parts.append(f"## {head}\n\n{val.strip()}")
-    meta = [f"- ID: `{task_id}`", f"- Поставлено: {today()} через хаб (executor_backlog_add); реализация не запускалась"]
+    meta = [f"- ID: `{task_id}`", f"- Поставлено: {today()} через хаб (executor_backlog_add); реализация не запускалась", f"- Этап: {stage.strip() or NO_STAGE}"]
     if priority:
         meta.append(f"- Приоритет: {priority}")
     c = caller or {}
@@ -225,11 +247,12 @@ def build_spec(task_id: str, title: str, spec_md: str, *, summary: str = "", pro
 
 
 def backlog_entry(task_id: str, title: str, *, summary: str = "", priority: str = "", spec_link: str = "", caller: dict[str, str] | None = None,
-                  origin: str = "") -> str:
+                  origin: str = "", stage: str = "") -> str:
     lines = [f"### {task_id} — {title}", "", f"- [ ] {task_id} — {title}"]
     c = caller or {}
     src = ", ".join(x for x in (origin.strip(), c.get("project"), c.get("chat_label") and f"«{c['chat_label']}»") if x)
     lines.append(f"- Поставлено: {today()} через хаб" + (f" ({src})" if src else "") + (f" · Приоритет: {priority}" if priority else ""))
+    lines.append(f"- Этап: {stage.strip() or NO_STAGE}")
     if spec_link:
         lines.append(f"- Спецификация: {spec_link}")
     if summary.strip():
@@ -377,7 +400,7 @@ def _find_in_tasks(repo: str, tasks_dir: str, task_id: str) -> list[str]:
 
 def add(root: Path, project: str, task_id: str, title: str, spec_md: str = "", *, summary: str = "", problem: str = "", goals: str = "",
         scenarios: str = "", acceptance: str = "", constraints: str = "", priority: str = "", links: list[str] | None = None, origin: str = "",
-        spec_name: str = "", backlog: str = "", dry_run: bool = False, doc_read: Doc | None = None, doc_append: Doc | None = None) -> dict[str, Any]:
+        spec_name: str = "", backlog: str = "", stage: str = "", dry_run: bool = False, doc_read: Doc | None = None, doc_append: Doc | None = None) -> dict[str, Any]:
     task_id, title = str(task_id or "").strip(), re.sub(r"\s+", " ", str(title or "")).strip()
     rec: dict[str, Any] = {"schema": SCHEMA, "op": "add", "task_id": task_id, "title": title, "written": False, "implementation_started": False}
     if not ID_RX.match(task_id):
@@ -394,10 +417,11 @@ def add(root: Path, project: str, task_id: str, title: str, spec_md: str = "", *
     rec.update({"backlog": loc.get("file"), "kind": loc["kind"], "caller": caller})
     has_spec = bool((spec_md or "").strip() or any(x.strip() for x in (problem, goals, scenarios, acceptance, constraints)))
     spec_text = build_spec(task_id, title, spec_md, summary=summary, problem=problem, goals=goals, scenarios=scenarios, acceptance=acceptance,
-                           constraints=constraints, priority=priority, links=links, origin=origin, caller=caller) if has_spec else ""
+                           constraints=constraints, priority=priority, links=links, origin=origin, stage=stage, caller=caller) if has_spec else ""
+    rec["stage"] = stage.strip() or NO_STAGE
 
     if loc["kind"] == "google_doc":
-        return _add_google_doc(root, rec, loc, task_id, title, summary, priority, spec_text, caller, origin, dry_run, doc_read, doc_append)
+        return _add_google_doc(root, rec, loc, task_id, title, summary, priority, spec_text, caller, origin, dry_run, doc_read, doc_append, stage)
 
     repo, rel_bl = loc["repo"], loc["file"]
     rel_spec = f"{loc['tasks_dir'].rstrip('/')}/{spec_name_for(task_id, spec_name)}" if has_spec else None
@@ -427,7 +451,7 @@ def add(root: Path, project: str, task_id: str, title: str, spec_md: str = "", *
             if rel_spec:
                 rel = os.path.relpath(Path(repo) / rel_spec, (Path(repo) / rel_bl).parent).replace("\\", "/")
                 spec_link = f"[{rel_spec}]({rel})"
-            entry = backlog_entry(task_id, title, summary=summary, priority=priority, spec_link=spec_link, caller=caller, origin=origin)
+            entry = backlog_entry(task_id, title, summary=summary, priority=priority, spec_link=spec_link, caller=caller, origin=origin, stage=stage)
             new_text = insert_entry(text, entry)
             if dry_run:
                 return {**rec, "ok": True, "status": "DRY_RUN", "similar": similar, "entry": entry, "spec_preview": spec_text[:3000],
@@ -453,7 +477,7 @@ def add(root: Path, project: str, task_id: str, title: str, spec_md: str = "", *
         return {**rec, "ok": False, "error": "BACKLOG_LOCK_BUSY", "next_action": "another backlog write to this repo is running; retry in a minute"}
 
 
-def _add_google_doc(root, rec, loc, task_id, title, summary, priority, spec_text, caller, origin, dry_run, doc_read, doc_append):
+def _add_google_doc(root, rec, loc, task_id, title, summary, priority, spec_text, caller, origin, dry_run, doc_read, doc_append, stage=""):
     if doc_read is None or doc_append is None:
         return {**rec, "ok": False, "error": "GOOGLE_DOC_TOOLS_UNAVAILABLE"}
     f = loc["file"]
@@ -470,7 +494,7 @@ def _add_google_doc(root, rec, loc, task_id, title, summary, priority, spec_text
         off = int(nxt)
     if _id_rx(task_id).search(text):
         return {**rec, "ok": True, "status": "ALREADY_EXISTS", "duplicate": True, "next_action": "the task is already in the document"}
-    entry = backlog_entry(task_id, title, summary=summary, priority=priority, caller=caller, origin=origin)
+    entry = backlog_entry(task_id, title, summary=summary, priority=priority, caller=caller, origin=origin, stage=stage)
     content = entry + ("\n" + spec_text.split("\n", 1)[1].strip() + "\n" if spec_text and "\n" in spec_text else "")
     similar = similar_items(text, title, task_id)
     if dry_run:
@@ -561,13 +585,71 @@ def search(project: str, query: str, backlog: str = "", limit: int = 20) -> dict
 STATUS_MARK = {"open": " ", "done": "x", "dropped": "~"}
 
 
+def _set_stage(text: str, task_id: str, stage: str) -> str | None:
+    """Replace the task's `Этап:` (on its line or below it) or add one; None when the task has no checkbox line."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if not re.match(r"^\s*[-*]\s*\[[ xX~-]\]\s*" + re.escape(task_id) + r"(?![A-Za-z0-9_-])", line):
+            continue
+        j = i
+        while j < len(lines):
+            if j > i and re.match(r"^(#{1,6}\s|[-*]\s*\[[ xX~-]\])", lines[j]):
+                break
+            if STAGE_RX.search(lines[j]):
+                lines[j] = STAGE_RX.sub(lambda m: f"Этап: {stage}" + (" " if m.group(1).endswith(" ") else ""), lines[j], count=1)
+                return "\n".join(lines)
+            j += 1
+        lines[i] = f"{line} · Этап: {stage}"
+        return "\n".join(lines)
+    return None
+
+
+CLI_USAGE = "aiye-exec backlog locate|add|get|search|update --project P [--id ID] [--title T] [--stage S] ..."
+
+
+def main(root: Path, argv: list[str]) -> int:
+    """CLI over the same operations the MCP tools use (`aiye-exec backlog ...`). Prints the JSON receipt."""
+    import argparse
+    ap = argparse.ArgumentParser(prog="aiye-exec backlog", usage=CLI_USAGE)
+    ap.add_argument("op", choices=("locate", "add", "get", "search", "update"))
+    ap.add_argument("--project", required=True)
+    ap.add_argument("--id", default="", dest="task_id")
+    ap.add_argument("--title", default="")
+    ap.add_argument("--stage", default="", help="stage id from docs/PLAN.md")
+    ap.add_argument("--summary", default="")
+    ap.add_argument("--priority", default="")
+    ap.add_argument("--spec-file", type=Path)
+    ap.add_argument("--note", default="")
+    ap.add_argument("--status", default="")
+    ap.add_argument("--origin", default="")
+    ap.add_argument("--query", default="")
+    ap.add_argument("--backlog", default="")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args(argv)
+    spec = a.spec_file.read_text(encoding="utf-8-sig") if a.spec_file else ""
+    if a.op == "locate":
+        out = locate(a.project, a.backlog)
+    elif a.op == "add":
+        out = add(root, a.project, a.task_id, a.title, spec, summary=a.summary, priority=a.priority, origin=a.origin,
+                  stage=a.stage, backlog=a.backlog, dry_run=a.dry_run)
+    elif a.op == "get":
+        out = get(a.project, a.task_id, a.backlog)
+    elif a.op == "search":
+        out = search(a.project, a.query, a.backlog)
+    else:
+        out = update(root, a.project, a.task_id, spec_md=spec, append_note=a.note, status=a.status, priority=a.priority,
+                     stage=a.stage, backlog=a.backlog, dry_run=a.dry_run)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0 if out.get("ok") else 1
+
+
 def update(root: Path, project: str, task_id: str, *, spec_md: str = "", append_note: str = "", status: str = "", priority: str = "",
-           backlog: str = "", dry_run: bool = False) -> dict[str, Any]:
+           stage: str = "", backlog: str = "", dry_run: bool = False) -> dict[str, Any]:
     task_id = str(task_id or "").strip()
     rec: dict[str, Any] = {"schema": SCHEMA, "op": "update", "task_id": task_id, "written": False, "implementation_started": False}
     if status and status not in STATUS_MARK:
         return {**rec, "ok": False, "error": "BAD_STATUS", "allowed": sorted(STATUS_MARK)}
-    if not (spec_md.strip() or append_note.strip() or status or priority):
+    if not (spec_md.strip() or append_note.strip() or status or priority or stage.strip()):
         return {**rec, "ok": False, "error": "NOTHING_TO_CHANGE"}
     loc = locate(project, backlog)
     rec["project"] = loc.get("project") or project
@@ -600,6 +682,11 @@ def update(root: Path, project: str, task_id: str, *, spec_md: str = "", append_
                 new_bl = "\n".join(lines)
                 if status and f"status={status}" not in changes:
                     return {**rec, "ok": False, "error": "NO_CHECKBOX_FOR_TASK", "next_action": "the backlog line has no '- [ ] ID' checkbox; edit by hand"}
+            if stage.strip():
+                new_bl = _set_stage(new_bl, task_id, stage.strip())
+                if new_bl is None:
+                    return {**rec, "ok": False, "error": "NO_CHECKBOX_FOR_TASK", "next_action": "the backlog line has no '- [ ] ID' checkbox; edit by hand"}
+                changes.append(f"stage={stage.strip()}")
             if new_bl != text:
                 dirty = _out(repo, "status", "--porcelain", "--", rel_bl) or ""
                 if dirty.strip():

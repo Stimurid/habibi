@@ -52,13 +52,13 @@ class BalanceTests(unittest.TestCase):
             # block.agents reads the LIVE owner gates (C:\AI\llm\provider-gates.json): a closed MAI gate on the machine turned this
             # check into BLOCKED_BY_OWNER. The rule under test is answer-only suitability, not the gate state of the day.
             with patch.object(block, "agents", return_value=set()):
-                if agent == "mai":
-                    # Over the mai_miniagent limits MAI stays refused; a tiny unit is the M3 path.
-                    with self.assertRaisesRegex(ValueError, "MAI_DIRECT_ONLY"):
+                if agent in ("mai", "tyumgu"):
+                    # owner 2026-12-20: explicit MAI/TyumGU take repository code (opencode agent / mini-agent); auto routing above still never picks them
+                    with self.assertRaisesRegex(ValueError, "UNKNOWN_PROJECT"):    # past every MAI rule; only the fake repo name stops it
                         ex.validate({**task, "agent": agent, "prompt": "x" * 7000,
                                      "owner_approved": "model choice approved"}, self.root)
                     continue
-                if agent == "gemini_web":
+                if agent in ("gemini_web", "deepseek_web", "qwen_web", "zai_web"):
                     # gemini_web is direct-only like mai: a repository edit is refused by its own, stricter gate.
                     with self.assertRaisesRegex(ValueError, "GEMINI_WEB_DIRECT_ONLY"):
                         ex.validate({**task, "agent": agent, "prompt": "x" * 700, "owner_approved": "model choice approved"}, self.root)

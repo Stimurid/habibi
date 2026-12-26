@@ -4,6 +4,7 @@ from __future__ import annotations
 import test_support  # noqa: F401  hermetic AIYE_* env; must stay the first import
 import json
 import threading
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -12,6 +13,13 @@ import direct
 import direct_run
 import executor
 import gemini_web
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_test_env():
+    # Pytest function tests do not use unittest.TestCase.run.
+    with test_support.hermetic_env():
+        yield
 
 
 def _serve(status: int, payload: dict, headers: dict | None = None):
@@ -79,7 +87,12 @@ def test_engine_error_is_not_human_and_timeout_is_runtime():
         srv.shutdown()
 
 
-def test_endpoint_down_is_human_stop():
+def test_endpoint_down_is_human_stop(monkeypatch):
+    def refused(*args, **kwargs):
+        raise urllib.error.URLError(ConnectionRefusedError("synthetic endpoint down"))
+
+    # Never assume an arbitrary real local port is unused.
+    monkeypatch.setattr(gemini_web.urllib.request, "urlopen", refused)
     with pytest.raises(gemini_web.HumanStop) as ei:
         gemini_web.ask("x", url="http://127.0.0.1:9")
     assert str(ei.value).startswith("HUMAN: gemini_web endpoint_down")

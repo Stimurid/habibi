@@ -65,6 +65,38 @@ class Base(unittest.TestCase):
         return bl.add(self.root, **args)
 
 
+class StageTests(Base):
+    def test_entry_carries_the_stage_and_it_can_be_reassigned(self):
+        r = self.add(stage="BUC-02")
+        self.assertEqual((r["status"], r["stage"]), ("REGISTERED", "BUC-02"), r)
+        path = self.repo / "docs" / "BACKLOG.md"
+        stages = {t["id"]: t["stage"] for t in bl.open_tasks(path.read_text(encoding="utf-8"))}
+        self.assertEqual(stages, {"OLD-ONE-1": "", "PROJ-ROUTING-20261207": "BUC-02"})
+        for task, stage in (("PROJ-ROUTING-20261207", "A1"), ("OLD-ONE-1", "A2")):
+            u = bl.update(self.root, "proj", task, stage=stage)
+            self.assertEqual(u["status"], "UPDATED", u)
+        stages = {t["id"]: t["stage"] for t in bl.open_tasks(path.read_text(encoding="utf-8"))}
+        self.assertEqual(stages, {"OLD-ONE-1": "A2", "PROJ-ROUTING-20261207": "A1"})
+
+    def test_no_stage_is_said_and_counted_as_missing(self):
+        self.assertEqual(self.add()["stage"], bl.NO_STAGE)
+        text = (self.repo / "docs" / "BACKLOG.md").read_text(encoding="utf-8")
+        self.assertIn("- Этап: не распределено", text)
+        self.assertEqual([t["stage"] for t in bl.open_tasks(text)], ["", ""])
+
+    def test_closed_and_indented_checkboxes_are_not_open_tasks(self):
+        text = "- [x] DONE-1 a\n- [ ] ONE-LINE-1 b · Этап: A3\n  - [ ] sub step\n## H\n- Этап: A9\n"
+        self.assertEqual(bl.open_tasks(text), [{"line": 2, "id": "ONE-LINE-1", "stage": "A3"}])
+
+    def test_cli_adds_and_reads_back(self):
+        with mock.patch("builtins.print") as out:
+            self.assertEqual(bl.main(self.root, ["add", "--project", "proj", "--id", "PROJ-CLI-1", "--title", "Из командной строки", "--stage", "A1"]), 0)
+            self.assertEqual(bl.main(self.root, ["get", "--project", "proj", "--id", "PROJ-CLI-1"]), 0)
+        got = json.loads(out.call_args[0][0])
+        self.assertTrue(got["found"] and got["committed"], got)
+        self.assertIn("Этап: A1", got["entry"]["text"])
+
+
 class AddTests(Base):
     def test_registers_commits_pushes_and_reads_back(self):
         r = self.add(priority="P1", links=["https://chatgpt.com/c/x"])

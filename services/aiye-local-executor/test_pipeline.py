@@ -345,6 +345,30 @@ class UntilGreenTests(OrderTests):
         self.assertEqual(self.read_spec(self.root, rec["jobs"]["review"])["after"], fid)                  # the review now waits for the fix, not the failed author
         self.assertEqual(ex.json_read(self.root / "orders" / (rec["order_id"] + ".json"))["jobs"]["fix-1"], fid)
 
+    def test_fix_is_confined_to_the_authors_paths_and_inherits_the_scope(self):
+        # bug-01MAAAGH280X: a fix for a global red baseline edited other services' tests
+        rec, a = self.order()
+        fid = self.spawn_with_paths(a, rec["jobs"]["author"], ["services/sl_comm/a.py", "services/sl_comm/tests/t.py"])
+        f = self.read_spec(self.root, fid)
+        self.assertEqual(f["fix_scope"], ["services/sl_comm", "services/sl_comm/tests"])
+        self.assertIn("EDIT SCOPE", (ex.job_dir(self.root, fid) / "prompt.txt").read_text(encoding="utf-8"))
+
+    def spawn_with_paths(self, spec, jid, paths):
+        return pipeline.spawn_fix(self.root, spec, jid, self.FAIL, self.submit, ex.json_read_safe, ex.json_write, changed_paths=paths)
+
+    def test_fix_of_a_router_picked_author_is_routed_so_a_provider_limit_can_retry(self):
+        # bug-01MA5KB2NV8N: the fix was pinned to the author's gemini and died with its free-quota 429
+        sent = []
+
+        def capture(root, raw):
+            sent.append(raw)
+            return self.submit(root, raw)
+        for locked, expected in ((False, "auto"), (True, "codex")):
+            rec, a = self.order()
+            a.update(agent_locked=locked, agent="codex", model_tier="cheap")
+            pipeline.spawn_fix(self.root, a, rec["jobs"]["author"], self.FAIL, capture, ex.json_read_safe, ex.json_write)
+            self.assertEqual(sent[-1]["agent"], expected)
+
     def test_the_second_round_chains_behind_the_first_and_stops_at_the_limit(self):
         rec, a = self.order(fix_cycles=2)
         f1 = self.spawn(a, rec["jobs"]["author"])

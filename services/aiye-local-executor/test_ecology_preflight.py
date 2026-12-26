@@ -74,6 +74,36 @@ class EcologyPreflightTests(unittest.TestCase):
         clean = ex.validate(self.base_spec(kind="classification"), self.root)
         self.assertEqual(clean["ecology_preflight"]["verdict"], "PASS")
 
+    def test_chiron_answer_only_project_target_does_not_require_repo(self):
+        spec = self.base_spec(
+            agent="mai",
+            model="mai/qwen3.8-27b",
+            project_target=" Chiron-Didakt ",
+            kind="classification",
+            role="classify",
+        )
+        pf = ep.run_preflight(spec)
+        self.assertEqual(pf["verdict"], "PARTIAL")
+        self.assertNotIn(
+            "project_target set but no repo path supplied", pf["blocks"])
+        self.assertEqual(
+            pf["authority"]["project_target_evidence"],
+            "UNVERIFIED_NO_REPO",
+        )
+        self.assertIn(
+            "project_target:Chiron-Didakt:repo_unresolved",
+            pf["unresolved"],
+        )
+
+    def test_other_project_target_without_repo_stays_blocked(self):
+        pf = ep.run_preflight(
+            self.base_spec(project_target="Other"))
+        self.assertEqual(pf["verdict"], "BLOCKED")
+        self.assertIn(
+            "project_target set but no repo path supplied",
+            pf["blocks"],
+        )
+
     def test_project_with_agents_and_proteus_passes(self):
         repo = self.make_repo("hydra-fixture", "# HYDRA\nfixture project\n")
         clean = ex.validate(self.base_spec(

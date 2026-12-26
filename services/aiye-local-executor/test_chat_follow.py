@@ -88,6 +88,44 @@ class ChatFollowTest(unittest.TestCase):
         self.tick(T0 + 9000, s)
         self.assertEqual(len(s.calls), 1, "the same batch is never reported twice")
 
+    def proc(self, pid, started, caller, exit_code=None, ended=None):
+        d = Path(os.environ["AIYE_HOST_PROCS_DIR"]) / pid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "meta.json").write_text(json.dumps({"proc_id": pid, "host": "local", "command": "python full_suite.py", "started": started,
+                                                 "runner_pid": os.getpid(), "caller": caller}), encoding="utf-8")
+        if exit_code is not None or ended:
+            (d / "exit.json").write_text(json.dumps({"exit": exit_code, "ended": ended}), encoding="utf-8")
+
+    def test_host_process_of_a_chat_wakes_it_when_it_ends_even_without_jobs(self):
+        """bug-01MAAV0XNW: the chat lost its exec runtime ("You stopped"); the process it started (p-...) must come back by itself."""
+        procs = self.root / "procs"
+        with mock.patch.dict(os.environ, {"AIYE_HOST_PROCS_DIR": str(procs)}):
+            self.proc("p-abc1234567", T0, {"chat": A1})
+            self.proc("p-nocaller001", T0, {})                         # started by someone else: nobody to wake
+            s = Sender()
+            self.tick(T0 + 900, s)
+            self.assertEqual(s.calls, [], "still running: nothing to say")
+            self.proc("p-abc1234567", T0, {"chat": A1}, exit_code=0, ended=T0 + 1000)
+            self.tick(T0 + 1000 + cf.SETTLE_S + 1, s)
+            self.assertEqual(len(s.calls), 1)
+            chat, text = s.calls[0]
+            self.assertEqual(chat, A1)
+            self.assertIn("p-abc1234567", text)
+            self.assertIn("executor_proc_read", text)
+            self.assertIn("SUCCEEDED", text)
+            self.assertNotIn("p-nocaller001", text)
+            self.tick(T0 + 9000, s)
+            self.assertEqual(len(s.calls), 1, "reported once")
+
+    def test_failed_host_process_is_reported_with_its_exit_code(self):
+        procs = self.root / "procs"
+        with mock.patch.dict(os.environ, {"AIYE_HOST_PROCS_DIR": str(procs)}):
+            self.proc("p-bad9999999", T0, {"chat": A1}, exit_code=3, ended=T0 + 50)
+            s = Sender()
+            self.tick(T0 + 50 + cf.SETTLE_S + 1, s)
+            self.assertEqual(len(s.calls), 1)
+            self.assertIn("код выхода 3", s.calls[0][1])
+
     def test_crash_between_send_and_save_never_resends_the_batch(self):
         self.job("jx-bbbb01", "SUCCEEDED", T0, T0 + 100, chat=A1)
 
@@ -181,6 +219,11 @@ class ChatFollowTest(unittest.TestCase):
         f = cf.list_follows(self.root)["follows"][0]
         self.assertEqual(f["status"], "STOPPED")
         self.assertIn("budget", f["stop_reason"])
+
+    def test_the_own_caps_are_raised(self):
+        """Owner 2026-12-22 (audit H22/K16): 12 wakes / 20 a day stopped the follow's work without his command."""
+        self.assertEqual(cf.MAX_WAKES, 50)
+        self.assertEqual(cf.DAILY_CAP, 100)
 
     def test_bad_chat_or_job_ids_refused(self):
         self.assertFalse(cf.follow(self.root, "https://chatgpt.com/")["ok"])

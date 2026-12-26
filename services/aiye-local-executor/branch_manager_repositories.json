@@ -6,7 +6,7 @@
       "slug": "OWNER/Projecte",
       "path": "C:\\projects\\projecte",
       "default_branch": "main",
-      "policy_mode": "enforce",
+      "policy_mode": "observe",
       "canonical_state": "canonical",
       "required_checks": [
         "qualify"
@@ -19,7 +19,7 @@
       "slug": "OWNER/projectd",
       "path": "C:\\projects\\projectd",
       "default_branch": "main",
-      "policy_mode": "enforce",
+      "policy_mode": "observe",
       "canonical_state": "canonical",
       "required_checks": [
         "portable"

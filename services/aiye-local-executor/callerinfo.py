@@ -17,7 +17,8 @@ SESSION_VARS = (("claude_code", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_SESS
                 ("cursor", "CURSOR_SESSION_ID"), ("explicit", "AIYE_CALLER_SESSION"))
 EXTRA_VARS = (("host_session", "CLAUDE_CODE_HOST_SESSION_ID"), ("entrypoint", "CLAUDE_CODE_ENTRYPOINT"))
 KINDS = {k for k, _ in SESSION_VARS} | {"hub_internal"}
-KEYS = {"kind", "session_id", "host_session", "entrypoint", "label", "cwd", "project", "channel", "chat"}
+KEYS = {"kind", "session_id", "host_session", "entrypoint", "label", "cwd", "project", "channel", "chat", "session"}
+SESSION_RE = re.compile(r"^[0-9a-f]{10}$")
 CHAT_RE = re.compile(r"^chatgpt:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
 
@@ -54,6 +55,9 @@ def capture(env: Mapping[str, str] | None = None, cwd: str | None = None, label:
     chat = _text(env.get("AIYE_CALLER_CHAT"), 80)           # chatgpt:<id> the chat gave as hub_call(chat=...); chat_follow writes back there
     if CHAT_RE.match(chat):
         out["chat"] = chat
+    sess = _text(env.get("AIYE_CALLER_SESSIONHASH"), 16)    # short hash of the OpenAI chat session (x-openai-session), set by the facade
+    if SESSION_RE.match(sess):
+        out["session"] = sess
     if out:
         out["cwd"] = _text(cwd or os.getcwd(), 260)
     return out or None
@@ -71,6 +75,8 @@ def clean(value: Any) -> dict[str, Any] | None:
         if key == "kind" and v not in KINDS:
             v = ""
         if key == "chat" and not CHAT_RE.match(v):
+            v = ""
+        if key == "session" and not SESSION_RE.match(v):
             v = ""
         if v:
             out[key] = v

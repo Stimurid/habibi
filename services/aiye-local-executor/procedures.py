@@ -9,7 +9,7 @@ A procedure is a PASSPORT file `procedures/<id>.json` in this repository (commit
     id, title, project, owner_grant {by, date, scope}      who allowed what
     repo, ref (full commit SHA)                            exactly which code runs; a disposable detached worktree
     host {ssh, base, python} (optional)                    run on another host: git archive -> $HOME/<base>/run-<job>
-    command [argv], env {NAME: value}, max_seconds         `{python}` = interpreter, `{wt}` = code folder, `{param}`
+    command [argv], env {NAME: value}, max_seconds         `{python}` = interpreter (see `interpreter`), `{wt}` = code folder, `{param}`
     params {name: {"enum": [...], "default": ...}}         the only values a caller may choose
            or {name: {"pattern": "<full-match regex>", "max_len": N, "multiline": bool}}  bounded free value
     secret_refs [local paths]                              checked to exist, never read, never returned
@@ -38,6 +38,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+import pipeline
 
 HERE = Path(__file__).resolve().parent
 PROC_DIR = Path(os.environ.get("AIYE_PROCEDURES_DIR") or HERE / "procedures")
@@ -164,9 +166,31 @@ def _git(repo: str, *args: str, timeout: int = 120) -> subprocess.CompletedProce
                           encoding="utf-8", errors="replace")
 
 
-def _subst(value: str, wt: Path, params: dict[str, str]) -> str:
+def interpreter(p: dict[str, Any]) -> str:
+    """`{python}` of a LOCAL procedure. A project passport gets the interpreter its project declares in
+    `.aiye/pipeline.json` at the SAME pinned commit (2026-12-26, pantheon-runtimes issue 6: the project's procedures
+    require it, the hub handed them its own). Hub passports and projects declaring none keep the hub's Python.
+    A declared but unusable interpreter is refused, never silently replaced."""
+    if not p.get("passport_from"):
+        return sys.executable
+    r = _git(p["repo"], "show", f"{p['ref']}:{pipeline.PROJECT_CONFIG}")
+    if r.returncode != 0:
+        return sys.executable
+    try:
+        value = json.loads(r.stdout.lstrip("\ufeff")).get("python")
+    except (ValueError, AttributeError):
+        raise ValueError(f"{p['id']}: {pipeline.PROJECT_CONFIG} at {p['ref'][:12]} is not a JSON object")
+    if value in (None, "python", "python3"):
+        return sys.executable
+    why = pipeline.project_python_refusal(value, Path(p["repo"]))
+    if why:
+        raise ValueError(f"{p['id']}: {why}")
+    return str(Path(value))
+
+
+def _subst(value: str, wt: Path, params: dict[str, str], python: str = sys.executable) -> str:
     """One pass: a value that itself contains "{name}" is never substituted again."""
-    table = {"python": sys.executable, "wt": str(wt), **params}
+    table = {"python": python, "wt": str(wt), **params}
     return re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: table.get(m.group(1), m.group(0)), value)
 
 
@@ -187,7 +211,7 @@ class LocalPlace:
     """Disposable detached git worktree on AORUS."""
 
     def __init__(self, p: dict[str, Any], workdir: Path):
-        self.p, self.wt, self.python = p, Path(workdir) / f"proc-{p['id']}", sys.executable
+        self.p, self.wt, self.python = p, Path(workdir) / f"proc-{p['id']}", sys.executable   # run() sets it
 
     def label(self) -> str:
         return "aorus"
@@ -348,12 +372,18 @@ class ProcedureRunner:
         receipt["secret_refs"] = {"count": len(p.get("secret_refs") or []), "missing": missing}
         if missing:
             return {**receipt, "reason": "SECRET_REF_MISSING (paths only, contents never read)"}
+        if not p.get("host"):
+            try:
+                place.python = interpreter(p)
+            except ValueError as exc:
+                return {**receipt, "reason": str(exc)}
+            receipt["python"] = place.python
         why = place.prepare()
         try:
             if why:
                 return {**receipt, "reason": why}
-            argv = [_subst(a, place.wt, params).replace(sys.executable, place.python) for a in p["command"]]
-            env = {k: _subst(str(v), place.wt, params) for k, v in (p.get("env") or {}).items()}
+            argv = [_subst(a, place.wt, params, place.python) for a in p["command"]]
+            env = {k: _subst(str(v), place.wt, params, place.python) for k, v in (p.get("env") or {}).items()}
             receipt["command"] = [a.replace(place.python, "{python}") for a in argv]
             limit = int(p.get("max_seconds") or 900)
             rc, out, err = place.execute(argv, env, limit)

@@ -43,6 +43,27 @@ so ``seshat_setting()`` does not fall through to the live hub
 ``seshat_config.json``. Tests that need another SESHAT state set the env
 themselves.
 
+``ISOLATED_SOURCES`` is the same idea for the paths that are NOT named
+AIYE_*: the budget ledger (``AORUS_BUDGET_DIR``) and the local provider
+sources (``CLAUDE_PROJECTS_DIR``, ``CODEX_SESSIONS_DIR``,
+``CODEX2_SESSIONS_DIR``). They are set once, at import, into the isolated
+root, and they are not part of ``TEST_BASELINE`` (which stays AIYE_* only,
+so the guard test can compare it with the scrubbed environment).
+
+Why it matters - two failures that are the machine's state, not the code's:
+
+* the live ledger can REFUSE a submit. ``validate()`` reads the agent's
+  budget row and raises ``BUDGET_RESERVE_EXHAUSTED`` when the owner's
+  reserve is spent (codex was exhausted on 2026-12-23), so a test that
+  submits a job failed for a reason that had nothing to do with the test;
+* the live Claude transcripts are read on every claude assessment:
+  ``collectors.claude_transcript_tokens`` walks every local session file
+  (hundreds of MB, ~30 s measured). Every submit paid that scan, so a
+  20-second race test lost its race and a whole module ran past the
+  300-second module timeout.
+
+Tests that need the real sources patch them themselves (``test_executor.isolate_budget``).
+
 Git identity is NOT process-wide here: a test (or ``ExecBase.setUp``) that makes
 commits calls ``use_git_identity(self)``, which sets GIT_AUTHOR_*/GIT_COMMITTER_*
 for that one test and removes them with ``addCleanup``.
@@ -73,6 +94,17 @@ TEST_BASELINE = {
     "AIYE_SESHAT_ISSUER_MODE": "service",
     "AIYE_IN_PLACE_DEFAULT": "off",   # code jobs default to the project folder in production; the suite's worktree tests opt in below
     "AIYE_PLAN_PROBES": "off",     # the hourly subscription probe runs a real CLI; tests opt in explicitly
+}
+
+# Sources that are read through env vars that are not named AIYE_* (the scrub only covers the AIYE_ prefix,
+# so these would otherwise point at the owner's LIVE machine): the budget ledger and the local provider sources.
+# They are read at import time by budget.py / collectors.py, and test_support is imported first by every test
+# module, so setting them here is enough for the whole suite.
+ISOLATED_SOURCES = {
+    "AORUS_BUDGET_DIR": _ISOLATED_ROOT + "/budget",        # budget.BUDGET_DIR: the live ledger can refuse a submit
+    "CLAUDE_PROJECTS_DIR": _ISOLATED_ROOT + "/no-claude",  # collectors.CLAUDE_PROJECTS: the transcript scan costs ~30 s
+    "CODEX_SESSIONS_DIR": _ISOLATED_ROOT + "/no-codex",    # collectors.CODEX_SESSIONS
+    "CODEX2_SESSIONS_DIR": _ISOLATED_ROOT + "/no-codex2",  # collectors.CODEX2_SESSIONS
 }
 # Child processes the tests start (fake agents are `python -c ...`) print Cyrillic; without UTF-8 mode a Windows python
 # writes it in cp1251 and the hub reads it as UTF-8, so a test passes or fails with the caller's shell. The hub starts its
@@ -183,4 +215,5 @@ def install() -> None:
 if not _STATE:
     _STATE.update(original=scrub_environ(), scrubbed=True, depth=0)
     os.environ.update(TEST_BASELINE)
+os.environ.update(ISOLATED_SOURCES)   # the budget ledger and the provider sources are the owner's, not the suite's
 install()

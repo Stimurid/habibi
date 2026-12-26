@@ -151,6 +151,60 @@ class ExecutorTests(ExecBase):
             ex.validate(self.spec(max_turns=201))
         ex.validate(self.spec(max_turns=200))
 
+    def test_chiron_model_policy_blocks_missing_and_disallowed_models(self):
+        common = {
+            "agent": "mai",
+            "policy_key": "chiron-didakt",
+            "role": "classify",
+            "kind": "classification",
+            "direct": True,
+        }
+        for model in (None, "", "auto", "mai/qwen3.8-flash-next",
+                      "gemini-3.5-flash-lite", "microsoft/Phi-4"):
+            with self.subTest(model=model):
+                with self.assertRaisesRegex(ValueError, "CHIRON_MODEL_POLICY"):
+                    ex.validate(self.spec(**common, model=model), self.root)
+
+    def test_chiron_model_policy_accepts_exact_model_and_persists_scope(self):
+        clean = ex.validate(self.spec(
+            agent="mai",
+            model="mai/qwen3.8-27b",
+            policy_key=" Chiron-Didakt ",
+            role="classify",
+            kind="classification",
+            direct=True,
+        ))
+        self.assertEqual(clean["model"], "mai/qwen3.8-27b")
+        self.assertEqual(clean["policy_key"], "Chiron-Didakt")
+
+    def test_chiron_model_policy_blocks_post_resolution_substitution(self):
+        with mock.patch.object(
+                ex, "catalog_live_model",
+                return_value=("mai/qwen3.8-flash-next",
+                              {"from": "mai/qwen3.8-27b",
+                               "to": "mai/qwen3.8-flash-next"})):
+            with self.assertRaisesRegex(
+                    ValueError, "EFFECTIVE_MODEL_MISMATCH"):
+                ex.validate(self.spec(
+                    agent="mai",
+                    model="mai/qwen3.8-27b",
+                    policy_key="chiron-didakt",
+                    role="classify",
+                    kind="classification",
+                    direct=True,
+                ))
+
+    def test_chiron_model_policy_does_not_change_other_projects(self):
+        clean = ex.validate(self.spec(
+            agent="mai",
+            model="mai/qwen3.8-flash-next",
+            policy_key="other-project",
+            role="classify",
+            kind="classification",
+            direct=True,
+        ))
+        self.assertEqual(clean["model"], "mai/qwen3.8-flash-next")
+
     def test_submit_records_prompt_hash_and_durable_queue(self):
         jid = ex.submit(self.root, self.spec())
         folder = ex.job_dir(self.root, jid)
@@ -211,7 +265,8 @@ class ExecutorTests(ExecBase):
             self.assertTrue(data or (workspace / "AIYE_EXECUTOR_TASK.md").exists())
             self.assertFalse(any("dangerously" in x or "--yolo" in x for x in args))
             self.assertTrue("plan" in args or "read-only" in args or ("--mode" in args and "ask" in args)
-                            or "--agent-file" in args or ex.OPENCODE_REVIEW_AGENT in args or ex.OPENCODE_READ_AGENT in args
+                            or "--agent-file" in args or ("--mode" in args and "audit" in args)   # agy: agy_run.py --mode audit
+                            or ex.OPENCODE_REVIEW_AGENT in args or ex.OPENCODE_READ_AGENT in args
                             or any(str(x).endswith("direct_run.py") for x in args))    # opencode: the hub's read-only agents (edit/task denied; no bash without a repo, see test_acceptance_gates); MAI stays on direct_run
             if agent == "opencode":
                 self.assertEqual(args[-2], "--file")
@@ -219,9 +274,10 @@ class ExecutorTests(ExecBase):
                 # HUB-MAI-EXPAND-001: a small code unit goes to mai_agent.py, never opencode; switched off it is refused
                 mai_args, _ = ex.agent_args(agent, "code", 1, workspace, prompt, "")
                 self.assertTrue(str(mai_args[1]).endswith("mai_agent.py"), mai_args)
-                with mock.patch.dict(os.environ, {"AIYE_MAI_MINIAGENT": "off"}):
-                    with self.assertRaisesRegex(ValueError, "MAI_DIRECT_ONLY"):
-                        ex.agent_args(agent, "code", 1, workspace, prompt, "")
+                with mock.patch.dict(os.environ, {"AIYE_MAI_MINIAGENT": "off"}), \
+                        mock.patch.object(ex, "tool_path", return_value=r"C:\fake\opencode.cmd"):   # owner 2026-12-20: opencode, not refused
+                    oc, _ = ex.agent_args(agent, "code", 1, workspace, prompt, "")
+                self.assertEqual(oc[0], r"C:\fake\opencode.cmd")
                 continue
             code_args, _ = ex.agent_args(agent, "code", 1, workspace, prompt, "")
             if agent == "cursor":
@@ -1216,6 +1272,7 @@ class AutorepairTests(ExecBase):
         "production_mutation_authorized", "merge_authorized", "semantic_acceptance_authorized",
         "ecology_preflight", "publish", "test_evidence", "error_class", "report_path",
         "organ", "missing_outputs", "order_reason", "order_reason_note", "order_source",
+        "runner",  # 6633cf9: which runner executed the job (direct_run vs CLI) and why a direct-eligible job went to the CLI
     }
     RECEIPT_TRACE_KEYS = {
         "turns_used", "max_turns", "tool_counts", "edits_count",

@@ -70,6 +70,21 @@ class BranchManagerTests(unittest.TestCase):
             acceptance_tests=["unit"], actor="owner",
         )
 
+    def test_expired_capacity_preserves_worktree(self):
+        wid = self.request()["work_id"]
+        lease = self.manager.allocate(wid, agent_identity="codex-agent", apply=True)["leases"][0]
+        dirty = Path(lease["worktree_path"]) / "src/value.txt"
+        dirty.write_text("pending")
+        from contextlib import closing
+        with closing(self.manager._connect()) as db, db:
+            for table in ("work_orders", "repo_leases"):
+                db.execute(f"UPDATE {table} SET status='EXPIRED_HOLD' WHERE work_id=?", (wid,))
+        self.assertEqual(3, self.manager.status()["free_global_slots"])
+        self.assertEqual(3, self.manager.status()["free_repo_slots"]["repo-a"])
+        self.assertEqual(["APPROVED"]*3 + ["QUEUED"], [self.request()["status"] for _ in range(4)])
+        self.assertEqual("EXPIRED_HOLD", self.manager.status(wid)["work_order"]["leases"][0]["status"])
+        self.assertEqual("pending", dirty.read_text())
+
     def test_global_limit_is_atomic(self) -> None:
         results: list[dict] = []
         barrier = threading.Barrier(5)
@@ -579,6 +594,15 @@ class BranchManagerTests(unittest.TestCase):
         entries = [" M coverage/review/a.md", "?? docs/receipt.md", " M catalog/index.json"]
         self.assertEqual(["catalog/index.json"],
                          ex.loop_scope_violations(entries, ["coverage/review", "docs/receipt.md"]))
+
+    def test_observe_policy_admits_legacy_write_and_journals_it(self) -> None:
+        policy = {"repository": "repo-a", "mode": "observe", "canonical_state": "canonical", "reason": "owner 2026-12-26"}
+        with mock.patch.object(self.manager, "repository_policy", return_value=policy):
+            admission = self.manager.admit_hub_write(repository="repo-a", requested_by="codex-agent", ticket="HUB-0042")
+        self.assertEqual("OBSERVE", admission["decision"])
+        with contextlib.closing(self.manager._connect()) as connection:
+            rows = connection.execute("SELECT COUNT(*) FROM events WHERE event_type='POLICY_OBSERVED'").fetchone()
+        self.assertEqual(1, rows[0])
 
     def test_policy_inventory_marks_explicit_repository_enforced(self) -> None:
         policy = self.manager.repository_policy("repo-a")

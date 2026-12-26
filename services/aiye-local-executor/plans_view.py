@@ -6,17 +6,20 @@ forecast estimate for PROPOSED plans, and a clear marker for plans waiting for t
 """
 from __future__ import annotations
 
-import json
+import os
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import json_cache
 import plan
 import pipeline
 
 
 def _read(path: Path) -> dict[str, Any]:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json_cache.read(path)
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError, UnicodeError):
         return {}
@@ -96,6 +99,59 @@ def _order_label(v: str) -> str:
     return labels.get(v, v)
 
 
+# Rows of old finished orders: {root: {file name: (mtime_ns, size, row, worked_out_at)}}. Every snapshot walked all ~1000 orders with all their jobs
+# (2026-12-25); an order older than SETTLED_AFTER with only finished steps is worked out again when its file changes, and otherwise once a day
+# (owner 2026-12-25: nothing about a finished order changes by itself, so no periodic re-check beyond a daily one).
+SETTLED_AFTER = timedelta(hours=48)
+RECHECK_SECONDS = 24 * 3600
+_ORDER_ROWS: dict[str, dict[str, tuple[int, int, dict[str, Any], float]]] = {}
+
+
+def _settled(row: dict[str, Any], status: dict[str, Any], now: datetime) -> bool:
+    try:
+        old = now - datetime.fromisoformat(row["created_at"]) > SETTLED_AFTER
+    except (TypeError, ValueError):
+        return False
+    return old and all(s.get("state") in _TERMINAL for s in status["steps"].values())
+
+
+def _order_rows(root: Path) -> list[dict[str, Any]]:
+    key, now = str(root), datetime.now(timezone.utc)
+    known, fresh = _ORDER_ROWS.get(key, {}), {}
+    clock = time.time()
+    rows: list[dict[str, Any]] = []
+    try:
+        entries = list(os.scandir(root / "orders"))
+    except OSError:
+        return rows
+    for entry in entries:
+        if not (entry.name.startswith("od-") and entry.name.endswith(".json")):
+            continue
+        try:
+            st = entry.stat()                  # comes with the directory listing, no call per file
+        except OSError:
+            continue
+        hit = known.get(entry.name)
+        if hit and hit[:2] == (st.st_mtime_ns, st.st_size) and clock - hit[3] < RECHECK_SECONDS:
+            fresh[entry.name] = hit
+            rows.append(dict(hit[2]))
+            continue
+        oid = entry.name[:-5]
+        rec = _read(Path(entry.path))
+        if not rec or rec.get("order_id") != oid:
+            continue
+        try:
+            status = pipeline.order_status(root, oid, _read)
+            row = _order_row(rec, status)
+        except (KeyError, TypeError, ValueError, AttributeError, OSError):
+            continue
+        if _settled(row, status, now):
+            fresh[entry.name] = (st.st_mtime_ns, st.st_size, row, clock)
+        rows.append(dict(row))
+    _ORDER_ROWS[key] = fresh
+    return rows
+
+
 def view(root: Path) -> dict[str, Any]:
     plans: list[dict[str, Any]] = []
     for p in (root / "plans").glob("pl-*.json"):
@@ -107,17 +163,7 @@ def view(root: Path) -> dict[str, Any]:
         except (KeyError, TypeError, ValueError, AttributeError, OSError):
             continue  # A malformed record cannot break the dashboard.
 
-    orders: list[dict[str, Any]] = []
-    orders_dir = root / "orders"
-    if orders_dir.is_dir():
-        for p in orders_dir.glob("od-*.json"):
-            rec = _read(p)
-            if not rec or rec.get("order_id") != p.stem:
-                continue
-            try:
-                orders.append(_order_row(rec, pipeline.order_status(root, p.stem, _read)))
-            except (KeyError, TypeError, ValueError, AttributeError, OSError):
-                continue
+    orders = _order_rows(root)
 
     rows: list[dict[str, Any]] = []
     for p in plans:

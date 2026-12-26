@@ -25,6 +25,7 @@ class LaunchResult:
 
 
 IDLE_CHECK_EVERY = 10      # loop ticks (0.5 s each) between two looks at the logs
+CPU_PROGRESS_EPSILON = 0.01   # seconds of CPU time that count as "the process tree is working"
 
 
 def log_size(*paths: Path) -> int:
@@ -34,6 +35,16 @@ def log_size(*paths: Path) -> int:
         with contextlib.suppress(OSError):
             total += path.stat().st_size
     return total
+
+
+def live_work_cpu(pid: int) -> tuple[bool, float]:
+    """(measurable, cpu_seconds): cumulative CPU time of the job's process tree (root included).
+
+    The idle kill needs PROOF that the job is not working (K12, owner 2026-12-22): no log growth AND
+    no CPU progress. A probe that cannot answer returns measurable=False, and then the job is not killed.
+    """
+    import diagnose
+    return diagnose.live_work_signal(pid)
 
 
 class LocalTransport:
@@ -73,6 +84,12 @@ class LocalTransport:
                 deadline = time.monotonic() + max_seconds
                 reason = status = ""
                 last_size, last_move, ticks = -1, time.monotonic(), 0
+                last_cpu: float | None = None
+                cpu_readable = False
+                if idle_seconds:
+                    # the baseline is taken at the job's start, so the FIRST comparison already spans the
+                    # whole idle window (a job that worked and then went quiet must not be killed early)
+                    cpu_readable, last_cpu = live_work_cpu(proc.pid)
                 while proc.poll() is None:
                     if (folder / "cancel.request").exists():
                         reason, status = "cancellation requested", "CANCELLED"
@@ -90,13 +107,27 @@ class LocalTransport:
                         ticks += 1
                         if ticks % IDLE_CHECK_EVERY == 0:          # look at the logs every ~5 s
                             size = log_size(output, errors, folder / "trace.jsonl")
-                            if size != last_size:
+                            ok, cpu_now = live_work_cpu(proc.pid)
+                            if ok:
+                                cpu_readable = True
+                            cpu_moved = bool(cpu_readable and last_cpu is not None
+                                             and (cpu_now - last_cpu) > CPU_PROGRESS_EPSILON)
+                            if size != last_size or cpu_moved:
+                                # the job is alive: its logs grew, or its process tree burned CPU
                                 last_size, last_move = size, time.monotonic()
+                                if ok:
+                                    last_cpu = cpu_now
                             elif time.monotonic() - last_move >= idle_seconds:
-                                reason = f"idle limit: nothing written to the logs for {int(idle_seconds)} s (a hung connection?)"
-                                status = "TIMED_OUT"
-                                stop_tree(proc.pid)
-                                break
+                                if not cpu_readable:
+                                    # no CPU signal: the idle kill needs proof, so the job lives on
+                                    # (the wall-clock limit stays as the backstop)
+                                    last_move = time.monotonic()
+                                else:
+                                    reason = (f"idle limit: nothing written to the logs and no CPU progress in the "
+                                              f"process tree for {int(idle_seconds)} s (a hung connection?)")
+                                    status = "TIMED_OUT"
+                                    stop_tree(proc.pid)
+                                    break
                     time.sleep(0.5)
                 exit_code = None
                 try:

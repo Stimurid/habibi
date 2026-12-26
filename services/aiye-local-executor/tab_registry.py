@@ -182,11 +182,36 @@ def list_tabs(root: Path, q: str = "", window: str = "", project: str = "", host
             w = windows.setdefault(k, {"host": p["host"], "browser": p["browser"], "window_key": p["window_key"],
                                        "window_name": p["window_name"], "unnamed": p["window_unnamed"], "chats": 0})
             w["chats"] += 1
-    return {"ok": True, "refresh": status, "hosts": sorted(stored),
-            "counts": {"chats": len(merged["chats"]), "matched": len(rows), "returned": min(len(rows), limit),
-                       "windows": len(windows), "unaddressed_tabs": len(merged["unaddressed"])},
-            "windows": sorted(windows.values(), key=lambda w: (w["unnamed"], w["window_name"].lower())),
-            "chats": rows[:limit], "limitations": LIMITATIONS}
+    out = {"ok": True, "refresh": status, "hosts": sorted(stored),
+           "counts": {"chats": len(merged["chats"]), "matched": len(rows), "returned": min(len(rows), limit),
+                      "windows": len(windows), "unaddressed_tabs": len(merged["unaddressed"])},
+           "windows": sorted(windows.values(), key=lambda w: (w["unnamed"], w["window_name"].lower())),
+           "chats": rows[:limit], "limitations": LIMITATIONS}
+    if q:
+        words = q.lower().split()
+        # tabs with no conversation id (a new/empty chat, a Gemini or Antigravity page) have no address, but they ARE open: show them
+        out["unaddressed_matches"] = [{"title": u.get("title"), "url": u.get("url"), "host": u["host"], "browser": u["browser"],
+                                       "tab_id": u["tab_id"], "stale": u["stale"]}
+                                      for u in merged["unaddressed"]
+                                      if all(w in f"{u.get('title') or ''} {u.get('url') or ''}".lower() for w in words)][:20]
+        if not rows and not out["unaddressed_matches"]:
+            providers = sorted({c["provider"] for c in merged["chats"]})
+            out["not_found"] = {
+                "status": "NOT_OPEN_OR_NOT_REPORTED",
+                "providers_reported": providers,
+                "answer_now": f"No open tab matches '{q}'. This is a final answer for this moment, not a timeout: do NOT schedule hourly polling.",
+                "how": ["Ask the owner for the tab link (https://gemini.google.com/app/<id> or https://chatgpt.com/c/<id>) or open the tab; "
+                        "it appears here within ~30 s.",
+                        "Send and get the answer without waiting yourself: executor_chat_send(chat=<link>, text=..., op_key=<stable key>) "
+                        "(returns within seconds with delivery_id), then executor_chat_read(chat=<link>) later or executor_uzda_result(delivery_id); "
+                        "ask the target to answer in ITS tab; if you call from a ChatGPT chat the hub WAITS for that answer itself and writes it back "
+                        "into your chat (reply_wait in the send result), so end the turn instead of scheduling hourly checks.",
+                        "executor_chat_search searches ARCHIVED chats, not open tabs."]}
+        if "gemini" not in {c["provider"] for c in merged["chats"]}:
+            out["limitations"] = out["limitations"] + [
+                "No Gemini tab (gemini.google.com/app/<id>) is reported by any browser profile right now. Antigravity is a desktop IDE/CLI, "
+                "not a browser tab: HYDRA cannot see it; reach it as a hub agent (agy), not through tabs."]
+    return out
 
 
 def get_tab(root: Path, address: str, refresh_now: bool = True, fetch=fetch_local,
@@ -287,7 +312,7 @@ def send_status(delivery_id: str, call=_bridge_call) -> dict[str, Any]:
 # ---- U1/U2: read a chat by its link, run HYDRA «Узда» from the hub ----------------------------------------------
 # The command rides the same bridge queue to the browser profile that has the chats open; the result comes back
 # in the delivery's ack. «Узда» itself sends (HydraChatActions.startText, real Send) under its own gates:
-# a429, owner-source lock, turn limit (default 6, max 40), anti-loop, STOP. Nothing here bypasses those.
+# a429, owner-source lock, turn limit (default 6, max 200), anti-loop, STOP. Nothing here bypasses those.
 
 URL_ID_RE = re.compile(r"/c/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", re.I)
 WAIT_DEFAULT_S = 18   # owner 2026-12-19: executor_chat_read упирался в 30+ с и рвал ChatGPT турн как You stopped (bug-01MA7AVX5QZX2Y3RWJ37P4MGPV). Держу под tool_use timeout: клиент успевает получить ответ или PENDING-статус с deliveryId.
@@ -354,8 +379,12 @@ def _await(delivery_id: str, call, wait_s: float, sleep=None) -> dict[str, Any]:
                     "message": d.get("message"), "result": d.get("result"), "delivery_id": delivery_id,
                     "handed_at": d.get("handedAt")}
         if _t.monotonic() >= deadline:
+            if d and d.get("handedAt"):
+                return {"ok": False, "status": "PENDING", "delivery_id": delivery_id,
+                        "handed_at": d["handedAt"],
+                        "note": "Browser received the command. Await the result without resending."}
             return {"ok": False, "status": "PENDING", "delivery_id": delivery_id,
-                    "note": "the browser has not picked it up yet (it syncs about every 30 s); "
+                    "note": "browser pickup has not been confirmed; "
                             "ask again with executor_uzda_result(delivery_id)"}
         sleep(1.0)
 
@@ -391,6 +420,9 @@ def chat_read(root: Path, chat: str, turns: int = 10, wait_s: float = WAIT_DEFAU
                   call, wait_s, sleep)
         res = r.get("result") or {}
         if r.get("status") == "DONE" and res.get("ok"):
+            if browser_refs.target(cid)[0] == "gemini":
+                import gemini_tabs_usage      # display-only token estimate for the panel
+                gemini_tabs_usage.record_reply(root, address, res.get("turns") or [], res.get("busy"))
             return {"ok": True, "chat": address, "source": "tab", "title": res.get("title"), "busy": res.get("busy"),
                     "total_turns": res.get("totalTurns"), "turns": res.get("turns"),
                     "note": "Read from the open tab's page; 'busy' = the chat is still answering, its last turn may be partial."}
@@ -435,6 +467,7 @@ def archive_read(cid: str, turns: int = 10, timeout_s: int = 900) -> dict[str, A
 
 
 MAX_SEND_TEXT = 60000
+SLOT_RETRY_S = 20         # pause before the hub's one own retry after SEND_SLOT_WAIT
 SEND_WAIT_S = 90          # pickup by the browser (~30 s sync) + the tab's own wait for the message to appear (<= 30 s)
 # Delivery levels, lowest to highest. The caller learns the HIGHEST level that was actually observed.
 #   HUB_ACCEPTED (hub took the command) < BROWSER_PICKED (the browser acked) < RUN_STARTED (a run exists, nothing typed yet)
@@ -606,6 +639,11 @@ def _send_reply(root: Path, r: dict[str, Any], common: dict[str, Any], log: dict
     if r.get("status") == "DONE" and res.get("ok"):
         sent = res.get("sent")
         stage = res.get("stage") or "RUN_STARTED"
+        if res.get("status") == "LEFT_IN_COMPOSER":
+            # «Х» on that chat's HYDRA capsule is red (owner 2026-12-26): a hub result waits in the input box for the owner's Send.
+            _trace(root, {**log, "stage": stage, "sent": False, "left_in_composer": True})
+            return {"ok": True, "sent": False, "stage": stage, "confirmed": False, "left_in_composer": True, **common,
+                    "note": "Delivered into the chat's input box and left there unsent: the owner switched «Х» to red. Do not resend."}
         if sent is True:
             _trace(root, {**log, "stage": stage, "sent": True})
             return {"ok": True, "sent": True, "stage": stage, "confirmed": True, **common,
@@ -626,7 +664,11 @@ def _send_reply(root: Path, r: dict[str, Any], common: dict[str, Any], log: dict
     _trace(root, {**log, "stage": stage, "sent": sent, "error": err})
     out = {**{k: v for k, v in r.items() if k in ("status", "outcome", "message")}, "ok": False, "sent": sent, "stage": stage,
            "error": err, "retryable": sent not in _NOT_RETRYABLE and err not in ("DUPLICATE_RECENT_SEND", "OWNER_DRAFT_PRESENT"), **common}
-    if sent in _NOT_RETRYABLE:
+    if err == "SEND_SLOT_WAIT" and sent is False:     # the owner is typing / another send holds the slot: nothing was typed, ask again later
+        out.update(retryable=True, retry_after_s=60, resumable=True,
+                   note="Not sent: the send slot is busy (the owner is typing in that chat or another send is running). Nothing was typed; "
+                        "repeat the same call after retry_after_s. chat_follow wake-ups repeat it by themselves every 10 minutes.")
+    elif sent in _NOT_RETRYABLE:
         out["note"] = "The send may have happened. Verify with executor_chat_read before sending again."
     return out
 
@@ -701,13 +743,15 @@ def _op_replay(root: Path, key: str, prev: dict[str, Any], base: dict[str, Any],
         out["note"] = (out.get("note", "") + " The operation is over: a new send needs a NEW op_key.").strip()
     suffix = "Replay of the same operation: the same delivery, nothing new was queued."
     out["note"] = (out.get("note", "") + " " + suffix).strip() if out.get("note") else suffix
-    send_ops.save(root, send_ops.with_result(prev, _op_summary(out)))
+    if not (out.get("error") == "SEND_SLOT_WAIT" and out.get("sent") is False):
+        send_ops.save(root, send_ops.with_result(prev, _op_summary(out)))
     return out
 
 
 def chat_send(root: Path, chat: str, text: str, wait_s: float = SEND_WAIT_S, fetch=fetch_local,
               call=_bridge_call, now_s: float | None = None, sleep=None, op_key: str = "",
-              attachments: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+              attachments: list[dict[str, Any]] | None = None, _slot_retry: bool = False,
+              hub_result: bool = False) -> dict[str, Any]:
     """Send `text` into one open chat and press Send (no owner confirmation), through «Узда»'s sender.
     The result says what actually happened: `sent` (True / False / "UNKNOWN"), `stage` (see SEND_STAGES), `error` (machine code), `trace`.
     ok=True means the message is CONFIRMED in the chat, or (queued=True) the command is waiting and not yet decided.
@@ -716,6 +760,7 @@ def chat_send(root: Path, chat: str, text: str, wait_s: float = SEND_WAIT_S, fet
     queued: a repeat with the same key returns the SAME delivery_id and the current state of that delivery and
     never queues a second command (one command, at most one new user turn). The same key with another chat or
     another text is a conflict (OP_KEY_CONFLICT): nothing is sent. Without a key nothing is remembered."""
+    # hub_result: this text is the hub's own answer to work the chat ordered; only such a text obeys the chat's «Х» switch.
     import hashlib
     cid = parse_chat(chat)
     if not cid:
@@ -728,7 +773,8 @@ def chat_send(root: Path, chat: str, text: str, wait_s: float = SEND_WAIT_S, fet
         return {"ok": False, "sent": False, "error": str(error)}
     if files and browser_refs.target(cid)[0] != "gemini":
         return {"ok": False, "sent": False, "error": "ATTACHMENTS_UNSUPPORTED_PROVIDER"}
-    payload_args = {**browser_refs.wire(cid), "text": text, **({"attachments": files} if files else {})}
+    payload_args = {**browser_refs.wire(cid), "text": text, **({"attachments": files} if files else {}),
+                    **({"hubResult": True} if hub_result else {})}
     if files and len(json.dumps(payload_args).encode("utf-8")) > 96 * 1024 - 256:
         return {"ok": False, "sent": False, "error": "SEND_PAYLOAD_TOO_LARGE"}
     # Attachment identity participates in the operation key. Neither file bytes nor names enter the trace.
@@ -741,7 +787,11 @@ def chat_send(root: Path, chat: str, text: str, wait_s: float = SEND_WAIT_S, fet
     if key:
         prev = send_ops.load(root, key)
         if prev:
-            return _op_replay(root, key, prev, base, fetch, call, wait_s, sleep, now)
+            replay = _op_replay(root, key, prev, base, fetch, call, wait_s, sleep, now)
+            if not (replay.get("status") == "FAILED" and replay.get("stage") == "COMMAND_REFUSED"
+                    and replay.get("error") == "SEND_SLOT_WAIT" and replay.get("sent") is False
+                    and send_ops.release_refused(root, key, replay.get("delivery_id"))):
+                return replay
     prof, why = _profile_for(root, [cid], fetch, now_s)
     if not prof:
         _trace(root, {**base, "stage": "HUB_ACCEPTED", "sent": False, "error": "NO_TARGET_TAB", "detail": why})
@@ -795,10 +845,25 @@ def chat_send(root: Path, chat: str, text: str, wait_s: float = SEND_WAIT_S, fet
            "browser_status": r.get("status"), "wait_s": delivery_wait_s,
            "ext": res.get("trace") or [], "ext_build": res.get("build")}
     out = _send_reply(root, r, common, log)
+    if out.get("sent") is True and browser_refs.target(cid)[0] == "gemini":
+        import gemini_tabs_usage      # display-only token estimate for the panel (never blocks or limits)
+        gemini_tabs_usage.record_send(root, base["chat"], text)
+    # SEND_SLOT_WAIT with sent=False is a definite non-send (bug-01MAC0JC9S): the operation never started. Its key must stay usable, or "repeat the same
+    # call" (the note's own advice) would replay this very refusal forever; the hub also tries once more by itself after a short pause.
+    slot_wait = out.get("error") == "SEND_SLOT_WAIT" and out.get("sent") is False
+    # A hub result that met text in the input box was not typed either: its key must survive until the box is free.
+    draft_wait = hub_result and out.get("error") == "OWNER_DRAFT_PRESENT" and out.get("sent") is False
+    if (slot_wait or draft_wait) and key:
+        send_ops.drop(root, key)
+    if slot_wait and not _slot_retry:
+        (sleep or time.sleep)(SLOT_RETRY_S)
+        return chat_send(root, chat, text, wait_s, fetch, call, now_s, sleep, op_key, attachments, _slot_retry=True,
+                         hub_result=hub_result)
     if key:
         out["op_key"] = key
         out["op_status"] = send_ops.STATUS_NEW
-        send_ops.save(root, send_ops.with_result(rec, _op_summary(out)))
+        if not (slot_wait or draft_wait):
+            send_ops.save(root, send_ops.with_result(rec, _op_summary(out)))
     return out
 
 
@@ -833,8 +898,8 @@ def uzda_start(root: Path, mode: str, workers: list[str], lead: str = "", task: 
     else:
         if not lead_id or not task.strip() or not 1 <= len(w_ids) <= 4:
             return {"ok": False, "error": "conducted: lead chat link, task text and 1-4 worker chats"}
-    if not 1 <= int(max_turns) <= 40:
-        return {"ok": False, "error": "max_turns must be 1..40"}
+    if not 1 <= int(max_turns) <= 200:
+        return {"ok": False, "error": "max_turns must be 1..200"}
     ids = ([lead_id] if lead_id else []) + w_ids
     if len(set(ids)) != len(ids):
         return {"ok": False, "error": "all chats must differ"}

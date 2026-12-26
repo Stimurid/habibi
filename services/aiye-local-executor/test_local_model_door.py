@@ -2,6 +2,7 @@
 small models only for their own purpose (Proteus claim.bf6c341985b8)."""
 from __future__ import annotations
 
+import test_support  # noqa: F401  (hermetic env; test_hermetic_env requires it first)
 import os
 import sys
 import unittest

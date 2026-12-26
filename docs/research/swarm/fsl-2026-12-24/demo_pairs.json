@@ -1,0 +1,54 @@
+[
+  {
+    "goal": "demo.v1",
+    "family": "toy",
+    "protocol": "toy.v1",
+    "ref": "A",
+    "target": "B",
+    "budget_id": "B1",
+    "support_id": "none",
+    "case": "0",
+    "repeat": 1,
+    "y0": 0,
+    "y1": 0
+  },
+  {
+    "goal": "demo.v1",
+    "family": "toy",
+    "protocol": "toy.v1",
+    "ref": "A",
+    "target": "B",
+    "budget_id": "B1",
+    "support_id": "none",
+    "case": "1",
+    "repeat": 1,
+    "y0": 0,
+    "y1": 1
+  },
+  {
+    "goal": "demo.v1",
+    "family": "toy",
+    "protocol": "toy.v1",
+    "ref": "A",
+    "target": "B",
+    "budget_id": "B1",
+    "support_id": "none",
+    "case": "2",
+    "repeat": 1,
+    "y0": 1,
+    "y1": 1
+  },
+  {
+    "goal": "demo.v1",
+    "family": "toy",
+    "protocol": "toy.v1",
+    "ref": "A",
+    "target": "B",
+    "budget_id": "B1",
+    "support_id": "none",
+    "case": "3",
+    "repeat": 1,
+    "y0": 0,
+    "y1": null
+  }
+]

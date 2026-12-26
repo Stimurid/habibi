@@ -149,7 +149,25 @@ class ReachabilityTests(unittest.TestCase):
         self.assertNotIn("tyumgu", rc.unreachable(self.root, now=t))
         self.assertIn(("tyumgu", True), self.flips)
 
-    def test_probing_is_cached_for_one_minute(self):
+    def test_a_healthy_server_is_probed_every_half_hour_a_dead_one_every_five_minutes(self):
+        calls = []
+        up = {"v": True}
+        def counting(url):
+            calls.append(url)
+            return up["v"], "ok" if up["v"] else "down"
+        rc.refresh(self.root, probe_fn=counting, force=True)
+        n = len(calls)
+        rc.refresh(self.root, probe_fn=counting, now=time.time() + 1700)
+        self.assertEqual(len(calls), n)                                   # healthy: not asked again before 30 min
+        up["v"] = False
+        rc.refresh(self.root, probe_fn=counting, now=time.time() + 1810)
+        self.assertEqual(len(calls), 2 * n)
+        rc.refresh(self.root, probe_fn=counting, now=time.time() + 1810 + 200)
+        self.assertEqual(len(calls), 2 * n)                               # dead: not before 5 min
+        rc.refresh(self.root, probe_fn=counting, now=time.time() + 1810 + 320)
+        self.assertEqual(len(calls), 3 * n)
+
+    def test_probing_is_cached_between_probes(self):
         calls = []
         def counting(url):
             calls.append(url)
@@ -158,7 +176,7 @@ class ReachabilityTests(unittest.TestCase):
         n = len(calls)
         rc.refresh(self.root, probe_fn=counting, now=time.time() + 30)
         self.assertEqual(len(calls), n)
-        rc.refresh(self.root, probe_fn=counting, now=time.time() + 90)
+        rc.refresh(self.root, probe_fn=counting, now=time.time() + 1810)
         self.assertEqual(len(calls), 2 * n)
 
     def test_the_dashboard_says_the_gate_is_broken(self):

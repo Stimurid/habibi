@@ -241,7 +241,7 @@ def checkout_identity(value: Any, data: dict[str, Any] | None = None) -> dict[st
             if entry.get("path") and ntpath.normcase(ntpath.normpath(entry["path"])) == path_key:
                 return entry
         return None
-    return find(key, data)
+    return find(key, data) or find_via_world(key, data)
 
 
 def resolve_repo(value: Any) -> str:
@@ -312,6 +312,117 @@ def register(name: str, path: str, *, aliases: list[str] | None = None, note: st
             if other and entry in data["duplicates"] and names & _names(entry):
                 raise ValueError("PROJECT_REGISTRY_CONFLICT: name is reserved by an explicit duplicate.")
         data["projects"].append(candidate)
+        raw = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        if CONFIGURED_REGISTRY and registry is None:
+            _registry_data(raw, strict=True)
+        _replace_registry(reg, raw)
+    return True
+
+
+def _world_root() -> Path | None:
+    """Proteus entities folder (read-only); AIYE_WORLD_ENTITIES overrides, absent folder = no world."""
+    raw = os.environ.get("AIYE_WORLD_ENTITIES") or str(Path.home() / ".aiye" / "world" / "entities")
+    path = Path(raw)
+    return path if path.is_dir() else None
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8-sig"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def world_entities_named(name: Any, world: Path | None = None) -> list[str]:
+    """Ids of Proteus entities whose id tail, display name or alias is `name` (normalized). Read-only."""
+    key = norm(name)
+    world = world or _world_root()
+    if not key or world is None:
+        return []
+    out = []
+    try:
+        dirs = [d for d in world.iterdir() if d.name.startswith("entity.") and d.is_dir()]
+    except OSError:
+        return []
+    for d in dirs:
+        ident = _read_json(d / "identity.json")
+        names = {norm(d.name.split(".", 2)[-1]), norm(ident.get("display_name"))}
+        names.update(norm(a) for a in ident.get("aliases") or [])
+        if key in names:
+            out.append(d.name)
+    return out
+
+
+def find_via_world(name: Any, data: dict[str, Any] | None = None, world: Path | None = None) -> dict[str, Any] | None:
+    """A name the registry does not know, but a Proteus entity does (`Агентум` -> entity.agentum -> its checkout -> the project).
+    Only a unique registered project counts; a miss or an ambiguity is None, never a guess."""
+    world = world or _world_root()
+    ids = world_entities_named(name, world)
+    if not ids or world is None:
+        return None
+    data = data or load()
+    hits: dict[int, dict[str, Any]] = {}
+    for eid in ids:
+        for entry in data["projects"]:
+            if str(entry.get("proteus") or "") == eid:
+                hits[id(entry)] = entry
+        for row in _read_json(world / eid / "projects.json").get("projects") or []:
+            want = ntpath.normcase(ntpath.normpath(str(row.get("project_path") or "")))
+            for entry in data["projects"]:
+                if entry.get("path") and ntpath.normcase(ntpath.normpath(entry["path"])) == want:
+                    hits[id(entry)] = entry
+    return next(iter(hits.values())) if len(hits) == 1 else None
+
+
+def _origin_slug(checkout: Path) -> str:
+    """GitHub slug of origin read from .git/config (no subprocess); '' when absent."""
+    cfg = checkout / ".git" / "config"
+    try:
+        text = cfg.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    block = re.search(r'\[remote "origin"\]([^\[]*)', text)
+    url = re.search(r"url\s*=\s*(\S+)", block[1]) if block else None
+    return github_origin_slug(url[1]) if url else ""
+
+
+def auto_register_checkout(path: Any, projects_root: str = r"C:\projects") -> bool:
+    """First order from an unregistered checkout: add it, but only when it is plainly a project and not a task clone:
+    a direct child of the projects folder, a git repo, folder name = the GitHub repo name under OWNER, no leading `_`/`.`.
+    Never raises; False when nothing was added. The record says it was automatic."""
+    try:
+        if not enabled() or not CONFIGURED_REGISTRY or not path:
+            return False
+        text = str(path)
+        if not ntpath.isabs(text) or ntpath.normcase(ntpath.dirname(ntpath.normpath(text))) != ntpath.normcase(ntpath.normpath(projects_root)):
+            return False
+        name = ntpath.basename(ntpath.normpath(text))
+        if name.startswith(("_", ".")) or not (Path(text) / ".git").exists():
+            return False
+        slug = _origin_slug(Path(text))
+        if not slug.startswith("owner/") or slug.split("/", 1)[1] != name.casefold():
+            return False
+        if checkout_identity(text) is not None or find(name) is not None:
+            return False
+        ids = world_entities_named(name)
+        done = register(name, text, note=f"auto-registered at first order (origin {slug})", confirmed=True)
+        if done and len(ids) == 1:
+            set_proteus(name, ids[0])
+        return done
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def set_proteus(name: str, entity_id: str, registry: Path | None = None) -> bool:
+    """Fill an empty `proteus` link on an existing record; never overwrites a non-empty one."""
+    reg = registry or (_runtime_path() if CONFIGURED_REGISTRY else REGISTRY_PATH)
+    with _write_lock(reg):
+        data = load(registry)
+        entry = find(name, data)
+        if entry is None or entry.get("proteus"):
+            return False
+        entry["proteus"] = entity_id
         raw = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         if CONFIGURED_REGISTRY and registry is None:
             _registry_data(raw, strict=True)

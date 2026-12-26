@@ -21,6 +21,7 @@ import json
 import os
 import secrets
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Annotated, Literal
@@ -263,10 +264,24 @@ HUB_PY = os.environ.get("AIYE_HUB_PYTHON", sys.executable)
 CALL_TIMEOUT = 110
 
 
+import contextvars  # noqa: E402
+
+# short hash of the OpenAI chat session of the request being served (set by _CallerProbe, read by _dispatch): the hub's only handle on
+# "which chat is this" (2026-12-20: x-openai-session is constant inside one chat and differs between chats)
+CALLER_SESSION: contextvars.ContextVar[str] = contextvars.ContextVar("caller_session", default="")
+
+
+def session_hash(value: object) -> str:
+    return hashlib.sha256(str(value).encode()).hexdigest()[:10] if value not in (None, "") else ""
+
+
 def _dispatch(cmd: dict) -> dict:
     """One facade command -> answer. First the warm worker pool, asked IN THIS PROCESS (a socket round trip, a few ms: no
     Python start, no import of the thin client); only when nothing was started there (no worker, all busy, code changed,
     AIYE_WARM_DISABLE=1) the old fresh-process path. A request a worker ACCEPTED is never re-run (host_exec twice)."""
+    sess = CALLER_SESSION.get()
+    if sess and not cmd.get("session"):
+        cmd = {**cmd, "session": sess}
     out = _dispatch_warm(cmd)
     return out if out is not None else _dispatch_fresh(cmd)
 
@@ -299,12 +314,24 @@ def _dispatch_warm(cmd: dict) -> dict | None:
 
 
 def _dispatch_fresh(cmd: dict) -> dict:
+    import answer_budget
+    t0 = time.time()
+    proc = subprocess.Popen([HUB_PY, str(DISPATCH)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            encoding="utf-8", cwd=str(DISPATCH.parent), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
-        p = subprocess.run([HUB_PY, str(DISPATCH)], input=json.dumps(cmd), capture_output=True, text=True,
-                           encoding="utf-8", timeout=CALL_TIMEOUT, cwd=str(DISPATCH.parent),
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        stdout, stderr = proc.communicate(json.dumps(cmd), timeout=min(CALL_TIMEOUT, answer_budget.budget_s(cmd)))
     except subprocess.TimeoutExpired:
-        return {"ok": False, "error": f"hub call exceeded {CALL_TIMEOUT}s; use executor_status/report to follow long jobs"}
+        # answer the chat now (it cuts a call at ~28 s); the dispatcher is NOT killed here - a write may be half way - its own
+        # receipt lives in the hub; a reaper thread ends it at CALL_TIMEOUT as before
+        def _reap() -> None:
+            try:
+                proc.communicate(timeout=max(1.0, CALL_TIMEOUT - (time.time() - t0)))
+            except Exception:  # noqa: BLE001
+                proc.kill()
+                proc.communicate()
+        threading.Thread(target=_reap, daemon=True).start()
+        return answer_budget.late_answer(cmd, time.time() - t0)
+    p = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
     try:
         return json.loads(p.stdout)
     except ValueError:
@@ -766,10 +793,125 @@ def build_app():
     # stateless_http: every POST stands alone, so a chat that comes back after a pause longer than the 30-minute session idle
     # timeout is not answered "unknown or expired session ID" (18 such rejections in server.err.log, 2026-12-08; ChatGPT then
     # reports "Code Mode continuation is no longer available"). The facade tools are plain request/response, no server push.
-    return mcp.streamable_http_app(transport_security=security, stateless_http=True)
+    return _CallerProbe(mcp.streamable_http_app(transport_security=security, stateless_http=True))
+
+
+class _CallerProbe:
+    """Owner 2026-12-20: chats die ("You stopped") and the hub cannot wake them because calls carry no chat identity (chat_label
+    is empty on almost every call). This records WHICH header names and `_meta` keys OpenAI really sends on tools/call (names plus a
+    short hash of identity-like values, never the values, never Authorization/Cookie), to STATE_DIR/caller-probe.jsonl, 400 lines max,
+    so the hub can map a call to its chat and push the result back instead of the chat waiting. Pure ASGI: the body is replayed."""
+    LIMIT = 400
+    SKIP = {"authorization", "cookie", "x-forwarded-for", "cf-connecting-ip"}
+
+    def __init__(self, app):
+        self.app = app
+
+    def __getattr__(self, name):
+        return getattr(self.app, name)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("method") != "POST" or not str(scope.get("path", "")).endswith("/mcp"):
+            return await self.app(scope, receive, send)
+        chunks, more = [], True
+        while more:
+            msg = await receive()
+            chunks.append(msg.get("body", b""))
+            more = msg.get("more_body", False)
+        body = b"".join(chunks)
+        try:
+            self._record(scope, body)
+        except Exception:  # noqa: BLE001 - a probe must never break a call
+            pass
+        try:
+            hdr = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+            data = json.loads(body.decode("utf-8", "replace"))
+            meta = ((data.get("params") or {}).get("_meta") or {}) if isinstance(data, dict) else {}
+            CALLER_SESSION.set(session_hash(hdr.get("x-openai-session") or meta.get("openai/session")))
+        except Exception:  # noqa: BLE001
+            CALLER_SESSION.set("")
+        sent = False
+
+        async def replay():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+        # Measurement only (owner 2026-12-22, "You stopped" hunt): size/time of every POST /mcp answer, turn accounting per chat session.
+        t0 = time.time()
+        acc = {"resp": 0, "first": None, "status": None}
+
+        async def counting_send(message):
+            if message.get("type") == "http.response.start":
+                acc["status"] = message.get("status")
+            elif message.get("type") == "http.response.body":
+                acc["resp"] += len(message.get("body", b"") or b"")
+                if acc["first"] is None:
+                    acc["first"] = time.time() - t0
+            await send(message)
+        try:
+            return await self.app(scope, replay, counting_send)
+        finally:
+            try:
+                self._measure(body, t0, acc)
+            except Exception:  # noqa: BLE001 - measurement must never break a call
+                pass
+
+    _TURNS: dict = {}
+    TURN_GAP_S = 120
+
+    def _measure(self, body: bytes, t0: float, acc: dict) -> None:
+        data = json.loads(body.decode("utf-8", "replace"))
+        if not isinstance(data, dict):
+            return
+        method = data.get("method") or "?"
+        params = data.get("params") or {}
+        name = params.get("name") if method == "tools/call" else None
+        sess = CALLER_SESSION.get("") if hasattr(CALLER_SESSION, "get") else ""
+        turn = self._TURNS.get(sess)
+        if method == "tools/call":
+            if not turn or t0 - turn["last"] > self.TURN_GAP_S:
+                turn = {"start": t0, "last": t0, "n": 0, "bytes": 0, "n_tools": 0}
+                self._TURNS[sess] = turn
+            turn["n"] += 1
+            turn["bytes"] += acc["resp"]
+            turn["last"] = time.time()
+            if len(self._TURNS) > 500:
+                self._TURNS.pop(next(iter(self._TURNS)))
+        row = {"t": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(t0)), "port": PORT, "method": method, "tool": name,
+               "inner": ((params.get("arguments") or {}).get("tool") if name in ("hub_call", "hub_read") else None),
+               "session": sess, "req_bytes": len(body), "resp_bytes": acc["resp"], "status": acc["status"],
+               "ms": round((time.time() - t0) * 1000), "first_byte_ms": round((acc["first"] or 0) * 1000)}
+        if method == "tools/call" and turn:
+            row.update(turn_n=turn["n"], turn_bytes=turn["bytes"], turn_s=round(t0 - turn["start"], 1))
+        path = STATE_DIR / "facade-probe.jsonl"
+        if path.exists() and path.stat().st_size > 30 * 1024 * 1024:
+            path.replace(STATE_DIR / "facade-probe.prev.jsonl")
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    def _record(self, scope, body: bytes) -> None:
+        import hashlib
+        data = json.loads(body.decode("utf-8", "replace"))
+        if not isinstance(data, dict) or data.get("method") != "tools/call":
+            return
+        path = STATE_DIR / "caller-probe.jsonl"
+        if path.exists() and path.stat().st_size > 400 * 1024:
+            return
+        short = lambda v: hashlib.sha256(str(v).encode()).hexdigest()[:10]  # noqa: E731
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        ident = ("session", "conversation", "thread", "chat", "request-id", "user", "subject", "device", "agent")
+        hdr = {k: (short(v) if any(i in k for i in ident) else "") for k, v in headers.items() if k not in self.SKIP}
+        meta = (data.get("params") or {}).get("_meta") or {}
+        row = {"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tool": (data.get("params") or {}).get("name"),
+               "headers": hdr, "meta": {k: (short(v) if isinstance(v, (str, int)) else type(v).__name__) for k, v in meta.items()}}
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 if __name__ == "__main__":
     import uvicorn
     print(f"aiye-hub remote MCP: {len(_registered)} tools, public {PUBLIC_URL}/mcp, state {STATE_DIR}", flush=True)
-    uvicorn.run(build_app(), host="127.0.0.1", port=PORT, log_level="info")
+    from access_log import AccessLog  # timestamped access lines (uvicorn's own carry no time); its default access_log is off
+    uvicorn.run(AccessLog(build_app()), host="127.0.0.1", port=PORT, log_level="info", access_log=False)

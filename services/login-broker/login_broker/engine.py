@@ -344,11 +344,6 @@ class LoginBroker:
                 f"Записи под {host} нет. Заведите: Proteus/secret/web/{host}.<пользователь> "
                 f"(пользователь proteus)."
             )
-            if not user:
-                plan["note"] = (
-                    "Пользователь неизвестен: при входе брокер дополнительно пробует записи, "
-                    "оканчивающиеся на имя пользователя со страницы."
-                )
         return plan
 
     def _probe(self, url: str) -> Probe:
@@ -386,8 +381,8 @@ class LoginBroker:
                 "credential": None,
                 "message": (
                     f"Сайт требует авторизацию ({probe.status}), но подходящей записи в хранилище нет. "
-                    f"Заведите её так: cmdkey /generic:\"Proteus/secret/web/{credentials.host_of(url)}."
-                    f"<пользователь>\" /user:proteus /pass:<пароль от {credentials.host_of(url)}>"
+                    f"Владелец заводит её один раз в своём терминале: python -m login_broker store "
+                    f"--url {credentials.host_of(url)} --username <пользователь>"
                 ),
             }
         self.redactor = Redactor([s.password for s in stored_list])
@@ -505,8 +500,8 @@ class LoginBroker:
                     "credential": None,
                     "message": (
                         f"На странице {host} есть форма входа{shown}, но подходящей записи в хранилище нет. "
-                        f"Заведите один раз: cmdkey /generic:\"Proteus/secret/web/{host}.<пользователь>\" "
-                        f"/user:proteus /pass:<пароль> — брокер подхватит её сам."
+                        f"Владелец заводит её один раз в своём терминале: python -m login_broker store "
+                        f"--url {host} --username <пользователь> — брокер подхватит её сам."
                     ),
                 }
             self.redactor = Redactor([item.password for item in stored_list])

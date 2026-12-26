@@ -63,60 +63,44 @@ def _cli(cmd: list[str], timeout: int = 40) -> tuple[int, str]:
 
 # ---- probes: each returns (status, detail) ---------------------------------------------------------------------------------------------
 
+# Only Habibi's OWN authorization is checked. Never connect with Downloads's key from here: on 2026-12-24 14:31:59 this probe
+# did exactly that (Telethon, older API layer) and Desktop stopped updating (CLIENT_RESPONSE_PARSE_FAILED).
 _TG_SCRIPT = r"""
-import asyncio, json, os, shutil, sys, tempfile
+import asyncio, sys
+sys.path.insert(0, sys.argv[1])
+import tg_intake
+sys.path.append(r"C:\projects\zeitgeist\.runtime\telegram")
+from opentele2.api import API
 from telethon import TelegramClient
-cfg = json.load(open(sys.argv[1], encoding="utf-8"))
-tmp = tempfile.mkdtemp(prefix="tgauth")
-try:
-    shutil.copyfile(cfg["session"], os.path.join(tmp, "s.session"))
-    async def main():
-        c = TelegramClient(os.path.join(tmp, "s"), int(cfg["api_id"]), cfg["api_hash"])
-        await c.connect()
-        try:
-            if await c.is_user_authorized():
-                print("AUTH=True"); return
-        finally:
-            await c.disconnect()
-        # the file session is dead: the hub's Telegram tools fall back to the owner's Downloads login (tg_intake._client_from_desktop)
-        sys.path.append(os.environ.get("TG_TDATA_LIB", r"C:\projects\zeitgeist\.runtime\telegram"))
-        try:
-            from pathlib import Path
-            from opentele2.api import API, UseCurrentSession
-            from opentele2.td import TDesktop
-            from telethon.sessions import MemorySession
-            accs = TDesktop(str(Path(os.environ["APPDATA"]) / "Downloads" / "tdata")).accounts
-            d = await accs[0].ToTelethon(MemorySession(), UseCurrentSession, api=API.TelegramDesktop) if len(accs) == 1 else None
-            if d is not None:
-                await asyncio.wait_for(d.connect(), 40)
-                try:
-                    print("AUTH=" + ("DESKTOP" if await d.is_user_authorized() else "False"))
-                finally:
-                    await d.disconnect()
-                return
-        except Exception as exc:
-            print("DESKTOP_ERR=" + type(exc).__name__)
-        print("AUTH=False")
-    asyncio.run(main())
-finally:
-    shutil.rmtree(tmp, ignore_errors=True)
+from telethon.sessions import StringSession
+
+async def main():
+    if not tg_intake.OWN_SESSION.is_file():
+        print("AUTH=False"); return
+    api = API.TelegramAndroid
+    session = StringSession(tg_intake._dpapi_unprotect(tg_intake.OWN_SESSION.read_bytes()).decode())
+    c = TelegramClient(session, api.api_id, api.api_hash, device_model=api.device_model, system_version=api.system_version,
+                       app_version=api.app_version, lang_code=api.lang_code, system_lang_code=api.system_lang_code, receive_updates=False)
+    await asyncio.wait_for(c.connect(), 40)
+    try:
+        print("AUTH=" + str(await c.is_user_authorized()))
+    finally:
+        await c.disconnect()
+
+asyncio.run(main())
 """
 
 
 def probe_telegram() -> tuple[str, str]:
-    cfg = Path(r"D:\library\tools\tg\client.json")
-    if not cfg.exists():
-        return "unknown", "нет client.json с ключами Telegram"
+    intake = Path(__file__).resolve().parent.parent / "telegram-intake"
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "chk.py"
         script.write_text(_TG_SCRIPT, encoding="utf-8")
-        rc, out = _cli([PY, "-I", str(script), str(cfg)], 60)
+        rc, out = _cli([PY, "-I", str(script), str(intake)], 60)
     if "AUTH=True" in out:
-        return "ok", "сессия Telegram на AORUS жива"
-    if "AUTH=DESKTOP" in out:
-        return "ok", "Telegram: файловая сессия мертва, хаб берёт вход из Downloads на AORUS (он должен оставаться залогинен)"
+        return "ok", "вход Хабиби в Telegram жив"
     if "AUTH=False" in out:
-        return "broken", "Telegram на AORUS разлогинен (и файловая сессия, и Downloads): чаты и голосовые не читаются"
+        return "broken", "У Хабиби нет входа в Telegram: чаты и голосовые не читаются"
     return "unknown", "проверка Telegram не дала ответа (сеть или Telethon)"
 
 
@@ -215,7 +199,7 @@ def probe_nisaba() -> tuple[str, str]:
 # id, name, period_s, restore sentence for the owner, probe function (None = checker not written yet)
 PROBES: list[dict[str, Any]] = [
     {"id": "telegram_aorus", "name": "Telegram на AORUS", "period_s": 4 * H, "fn": probe_telegram,
-     "restore": "Войти в Downloads на AORUS (хаб берёт вход оттуда); my.telegram.org и QR с публичным ключом не работают"},
+     "restore": "Запустить services/telegram-intake/new_session.py и подтвердить QR телефоном"},
     {"id": "nisaba", "name": "Нисаба: Аккаунт A и Аккаунт B", "period_s": 1 * H, "fn": probe_nisaba,
      "restore": "Страница восстановления /nisaba на панели"},
     {"id": "academia", "name": "Academia (Индаго)", "period_s": 3 * H, "fn": probe_academia,

@@ -319,8 +319,35 @@ def _extract_tool_calls(msg: dict[str, Any]) -> list[dict[str, Any]]:
     return _parse_text_tool_calls(msg.get("content") or "")
 
 
-def _parse_text_tool_calls(text: str) -> list[dict[str, Any]]:
+XML_CALL_RE = re.compile(r"<function=([A-Za-z_][\w.-]*)>(.*?)(?=<function=|</tool_call>|\Z)", re.S)
+XML_PARAM_RE = re.compile(r"<parameter=([A-Za-z_][\w.-]*)>(.*?)</parameter>", re.S)
+
+
+def _parse_xml_tool_calls(text: str) -> list[dict[str, Any]]:
+    """Qwen3-coder native style: <tool_call><function=write_file><parameter=path>..</parameter><parameter=content>..</parameter></function></tool_call>.
+    The model emitted it as plain text and the JSON-only parser dropped it, so the run ended `stop_no_tool_call` with NO_CHANGES
+    (bug-01MAA1MNM0PZ, twice). A call whose last parameter is not closed (cut by max_tokens) is dropped, never half-written."""
     out = []
+    for i, m in enumerate(XML_CALL_RE.finditer(text or "")):
+        body = m.group(2)
+        args: dict[str, Any] = {}
+        for pm in XML_PARAM_RE.finditer(body):
+            val = pm.group(2)
+            if val.startswith("\n"):
+                val = val[1:]
+            if val.endswith("\n"):
+                val = val[:-1]
+            args[pm.group(1)] = val
+        if body.count("<parameter=") != len(args):  # an unterminated parameter: the content was cut
+            continue
+        out.append({"id": f"xml_{i}", "name": m.group(1), "arguments": args})
+    return out
+
+
+def _parse_text_tool_calls(text: str) -> list[dict[str, Any]]:
+    out = _parse_xml_tool_calls(text)
+    if out:
+        return out
     for i, m in enumerate(TOOL_TAG_RE.finditer(text or "")):
         try:
             obj = json.loads(m.group(1))

@@ -627,7 +627,7 @@ INTERRUPTED in the last hour that the hub did not already retry, `SUSPECT_EMPTY`
 - A detached runner per process (`python host_procs.py --run <dir>`, started via WMI like the supervisor, survives a handover) spawns the command (local PowerShell, or `ssh <target>` for other hosts; runner and files stay on AORUS), merges stdout+stderr into `out.log` (5 MB cap), feeds `stdin.in`, enforces the deadline. State: `<root>/state/host-procs/<proc_id>/` (`meta.json`, `out.log`, `stdin.in`, `exit.json`, `stop.req`, `deadline`).
 - Passive observation uses lane `observe` with the target proc_id as command. No process, queue slot or stdin. Read the returned watch ID and discard it to detach.
 - Admission is separate from execution (ГИМ-46, 2026-12-18): lane `work` (default) has 32 places, lane `diag` 8 more of its own for short non-interactive checks (ttl <= 900 s). A full lane queues the start (`state: queued`, `running: true`, `queue_position`); it starts by itself oldest-first when a place frees (promotion in every `proc_*` call and the supervisor loop, under the cross-process lock `.admit.lock`); `executor_proc_stop` cancels a queued one without running it ("cancelled before start"); `queue_wait_s` (default 1800) ends it with "queue timeout"; `queue=false` keeps the immediate refusal (`reason: lane_full`).
-- Limits: ttl 2 h default (<=6 h, extendable to 24 h total; counted from the real start), 32 concurrent in lane work + 8 in lane diag, 5 MB output. `host_procs.gc()` (supervisor loop and every tool call) removes finished processes 2 h after the end. Same guard as `host_exec` (`host_relay_hub_tools.guard_refusal`, also over stdin). Tests: `python -m unittest test_host_procs` (real runners on AORUS).
+- Limits: ttl 6 h default (<=6 h, extendable to 24 h total; counted from the real start), 32 concurrent in lane work + 8 in lane diag, 5 MB output. `host_procs.gc()` (supervisor loop and every tool call) removes finished processes 2 h after the end. Same guard as `host_exec` (`host_relay_hub_tools.guard_refusal`, also over stdin). Tests: `python -m unittest test_host_procs` (real runners on AORUS).
 
 ## Warm facade dispatch (2026-12-18)
 
@@ -638,3 +638,87 @@ ChatGPT's `hub_call`/`hub_read`/`hub_host_exec` used to start `remote_dispatch.p
 * Fresh code: a worker watches the mtime of every module it loaded (and `remote_dispatch.py`); on change it declines the next call (the client falls back) and restarts. Workers also restart after ~30 min. `executor.py restart` restarts the pool. The supervisor pings workers every 20 s and respawns dead or unresponsive ones (events `WARM_WORKER_*`).
 * Long `host_exec` still goes to the detached `host_exec_worker.py`.
 * `remote/calls.jsonl` rows carry `warm: true|false`. Rollback: `git revert` the commits and `executor.py restart`, or set `AIYE_WARM_SLOTS=0`.
+
+## Module index (2026-12-23, SW-HUB-008)
+
+The runtime modules this README describes, one entry each. `test_readme_module_index.py` keeps the list true in
+both directions: a listed module must exist in this folder and say what it does, and a module the README mentions
+anywhere else must be listed here. The list continues the one of SW-HUB-003 and adds the modules that appeared
+since then (2026-12-18): the bug-report inbox, the warm dispatcher and its detached worker, the provider
+cooldown, the MAI endpoint and the server dependency guard.
+
+- `backlog_watcher.py` — scans `backlogs/*.md` for items whose status is READY and turns each of them into a hub
+  order. It runs inside the supervisor tick (no second daemon) and is idempotent: an item that already carries a
+  job id is skipped (`test_backlog_watcher.py`).
+- `bugreports.py` — the bug-report inbox: one client call writes one JSON file under `<root>/bugreports/<yyyy-mm-dd>/`,
+  and working a report happens only on the owner's command (`aiye-exec doctor review <bug_id>`), with a token cap
+  and at most two attempts. Nothing here starts by itself: no tick, no cron, no sweep (`test_bugreports.py`).
+- `chat_reason.py` — the soft "why does a chat send work to the hub" rule: it reads the order's `reason` and
+  `source` and adds a `chat_reason_hint` to a small order that would run on a paid provider. It never refuses a
+  job; thresholds live in `chat_reason.json`, kill switch `AIYE_CHAT_REASON_HINT=off` (`test_chat_reason.py`).
+- `dir_guard.py` — the owner's ONE_PROJECT_ONE_DIR rule as a static scan of the command text: a `host_exec`
+  command that would create a new first-level folder under a guarded root is refused with
+  `rule: ONE_PROJECT_ONE_DIR` instead of running (`test_dir_guard.py`).
+- `direct.py` — answer-only runs straight against a provider API: no CLI agent, and no ecology handoff either
+  (`test_direct.py`).
+- `ecology_cold_entry.py` — builds the bounded ecology cold-entry block prepended to every agent task body
+  (`test_ecology_cold_entry.py`).
+- `executor.py` — the hub CLI itself (`submit`, `show`, `list`, `cancel`, `route`, `models`, `surplus`, `watch`)
+  and the supervisor it starts (`test_executor.py`).
+- `host_exec_worker.py` — the detached worker of one `host_exec` call: it outlives the short-lived facade
+  process, runs the command with the hub's deadline and always writes the terminal receipt, so a long command no
+  longer ends as `STARTED_NO_RESULT` (`test_host_exec_receipt.py`).
+- `host_procs.py` — long and interactive commands on the hub's hosts (`executor_proc_start/read/send/stop/extend/list`):
+  a detached runner per process, output in `out.log`, input in `stdin.in`, and two admission lanes (`work`, `diag`)
+  that queue instead of refusing (`test_host_procs.py`).
+- `loop_engine.py` — the declarative loop engine (trigger / step / check / feed / stop / climb / escalate). One JSONL
+  row per round under `<root>/state/loops/<loop_id>/`; B18 (until-green, `pipeline.spawn_fix`) is its first instance,
+  and `AIYE_LOOPS=off` switches the whole thing off (`test_loop_engine.py`).
+- `loop_results.py` — read-only loop summaries for the dashboard: `view()` counts the phases of the strict loops in
+  `<root>/state/loops/<kind>-<order>.json` and lists the newest ones, while `silence_seconds()` / `is_stalled()` tell
+  a job whose logs stopped growing (600 s by default, `AIYE_STALL_AFTER_SECONDS`) from a merely slow one. It never
+  raises (`test_loop_results.py`).
+- `mai_endpoint.py` — the MAI base URL and CA choice in one place: `AIYE_MAI_BASE_URL`, then one line in
+  `<root>/state/mai_base_url.txt` (the RU-exit proxy switch), then the direct URL.
+- `mcp_server.py` — the `aiye-executor` MCP server that OpenClaw and Hestia call: the same queue, the same
+  supervisor (`test_mcp_remote_live.py`).
+- `provider_cooldown.py` — the short memory of a provider that just failed for the provider's own reason (network
+  or auth): `<root>/state/provider_cooldown.json` holds the until-ts and the reason, routing reads it through
+  `executor.not_ready_providers`, and the owner clears it with `aorus-llm provider clear <name>`
+  (`test_provider_cooldown.py`).
+- `qwen4_gateway.py` — OpenClaw's door to the local Qwen4: a thin OpenAI-compatible gateway on 127.0.0.1:8793 that
+  loads the server on demand, keeps two 64k slots over one model and tells apart maintenance, busy, unknown-slot
+  and queue states instead of refusing everything (`test_qwen4_gateway.py`).
+- `remote_dispatch.py` — the client of the remote MCP facade: it asks a warm worker for the call and falls back to
+  a fresh process when no worker answers, so a call always runs the code as it is on disk right now
+  (`test_remote_dispatch_unicode.py`).
+- `run_tests_parallel.py` — the hub's own unit-test runner, one interpreter per test module and one merged summary;
+  it is what `.aiye/pipeline.json` runs (`test_run_tests_parallel.py`).
+- `server_dependency_guard.py` — provider-independent check of the declared server topology before a deploy,
+  cutover, failover, restart or install order runs: it reads the allowed hosts from the owner policy and refuses a
+  host that is not declared (`test_server_dependency_guard.py`).
+- `sleepwalk.py` — the sleepwalk rule as a pure function (`decide()`): the hub starts a run of unfinished project
+  work when a provider's limit would otherwise expire unused. It is one more cycle of the supervisor's evolution
+  worker, not a second daemon. The decision journal is `<root>/state/sleepwalk/journal-YYYY-MM-DD.jsonl`, the
+  per-project queue is a `backlogs/sleepwalk-queue.md` file with `- [ ] KEY-001 | title | details` lines, and a run
+  ends in its own branch and a ready PR — never a merge. The owner's switch is the panel's `/api/sleepwalk` (on by
+  default; `live: false` is the dry run) (`test_sleepwalk.py`).
+- `top_gate.py` — records the evidence-only signals for whether a job deserves the TOP model rung; it never changes
+  routing by itself (`test_top_gate.py`).
+- `tyumgu_agent.py` — the hub-native mini agent for small coding units: its own seven tools, compacted history
+  (`test_tyumgu_agent.py`).
+- `tyumgu_bench.py` — the measurement harness that agent loop was sized against: seven small deterministic coding
+  units (`test_tyumgu_bench.py`).
+- `tyumgu_proxy.py` — the local adapter that holds the TyumGU bearer token and the owner's gate, and that bounds
+  the concurrent upstream forwards (`test_tyumgu_proxy.py`).
+- `tyumgu_queue.py` — the read-only queue-stats read and the `may_dispatch()` gate built on it: a busy queue holds
+  a job back, it never fails one (`test_tyumgu_queue.py`).
+- `warm_dispatch.py` — the warm dispatcher of the ChatGPT facade: the supervisor keeps a pool of long-lived workers
+  with the MCP server already imported, so a call does not pay the ~2 s of Python start plus import; a worker whose
+  code changed on disk declines the call and the client falls back to a fresh process (`test_warm_dispatch.py`).
+- `watch.py` — the hub's own 20-minute self-watch (heartbeat, ports, stuck jobs, recent failures); the summary is
+  `<root>/state/watch/latest.json` (`test_watch.py`).
+- `windows_shell.py` — the canonical PowerShell path (`pwsh.exe` / `powershell.exe`, not the WindowsApps stub) that
+  Windows Codex jobs get (`test_windows_shell.py`).
+- `worktree_janitor.py` — the bounded cleanup of finished job worktrees: a dry run by default, `--apply` removes and
+  writes the evidence (`test_worktree_janitor.py`).

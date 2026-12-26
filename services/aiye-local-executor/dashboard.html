@@ -367,6 +367,7 @@ body{grid-template-rows:max(3.8rem,46px) 1fr}
   <a class="pill link warn nisaba-marker" id="nisaba-primary" href="/nisaba?account=primary" title="Аккаунт A — архив и восстановление авторизации"><i></i>Аккаунт A · ?</a>
   <a class="pill link warn nisaba-marker" id="nisaba-secondary" href="/nisaba?account=secondary" title="Аккаунт B — архив и восстановление авторизации"><i></i>Аккаунт B · ?</a>
   <span class="pill" id="sup"></span><span class="pill" id="slots"></span><span class="pill" id="gpu" hidden title="свободная видеопамять решает, влезет ли локальная модель"></span><span class="pill" id="cnt"></span>
+  <span class="pill" id="oq" hidden title="Хаб ждёт человека: входы, капчи, тревоги. Подробно — в виджете «Нужен человек» справа внизу экрана"></span>
   <span class="pill" id="treas" hidden title="Гарпагон: хаб-казначей — стоящие замечания и активные паузы фоновых классов"></span>
   <span class="pill" id="ewbp" hidden title="Панели EWB / Пантеон: сторож AIYE-EWB-Panels-Watchdog"></span>
   <span class="pill" id="cmem" hidden title="Память чатов: индекс поиска по чатам Нисабы и Тота"></span>
@@ -453,6 +454,8 @@ function render(d){
   }
   paintChatMemory(d.chat_memory);
   paintAlarm(d);
+  const oq=d.owner_queue||{},oqEl=$("oq");
+  if(!oq.count){oqEl.hidden=true}else{oqEl.hidden=false;oqEl.innerHTML=`Ждут вас · <b style="color:var(--${oq.blocking?"bad":"warn"})">${oq.count}</b>`;oqEl.title=(oq.titles||[]).join("\n")}
   const trEl=$("treas");
   if(!trHuman.length){trEl.hidden=true}else{
     trEl.hidden=false;
@@ -520,6 +523,7 @@ function render(d){
     const m=same?{...c2,name:"Cursor · API+Auto",windows:[{...cw},...money],auto:u}   // label stays "неделя": a longer one overflowed its 3.3rem cell onto the bar
       :{...c2,name:"Cursor",windows:[{...cw,window_label:"API · "+cw.window_label},{...uw,window_label:"Auto · "+uw.window_label},...money],auto:u};
     return a.filter(x=>x!==u).map(x=>x===c2?m:x)})();
+  // rows without a quota window (Gemini CLI keys, Gemini WEB, Antigravity): show the hub's own token counter instead of the explanatory note (the note stays in the tooltip)
   let lh="",sepDone=false;
   for(const p of LIMS){
     if(p.separate&&!sepDone){sepDone=true}
@@ -601,19 +605,18 @@ function render(d){
 // One lamp opens the complete operational summary. Only machine-danger alarms may light up the PC state.
 let ALARM=null;
 const AG_LABEL={auth:"Входы и ключи",system:"Система и диски",watch:"Сроки, деньги и подписки",services:"Сервисы и архивы",data:"Свежесть данных"};
-// Traffic light (owner 2026-12-14/18): red ПЦ is a CLOSED list of things that need a decision within ~30 minutes and are expensive
-// (dying disk, disk wear/write rate, zero commit memory, hub dead, Claude login lost). Everything else that is broken is yellow ВН ("внимание").
-const RED_SYSTEM=/^(d_)?(disk_write|smart_critical|smart_media|smart_spare|smart_write|smart_wear)$|^(commit|supervisor|supervisor_stale)$/;
-const RED_AUTH=new Set(["claude_cli"]);
+// Traffic light (owner 2026-12-25): red ПЦ is only serious, expensive damage that is happening or threatens: the disk dying or being burnt
+// by writes (later: agents deleting files in bulk, a miner or virus — no detector yet). Everything else that is broken is yellow ВН.
+const RED_SYSTEM=/^(d_)?(disk_write|smart_critical|smart_media|smart_spare|smart_write|smart_wear)$/;
 function collectAlarm(d){
   const groups={auth:[],system:[],watch:[],services:[],data:[]};
   // outside the red list nothing is drawn red: bad -> warn (yellow dot)
   const add=(group,severity,text,detail="")=>groups[group].push({severity:(group!=="system"&&group!=="auth"&&severity==="bad")?"warn":severity,text,detail});
   const sys=d.alarm;
   if(!sys)add("system","bad","Сервер не отдал системную проверку");
-  else for(const r of (sys.reasons||[]))add("system",RED_SYSTEM.test(r.code||"")?"bad":"warn",r.text||r.code);
+  else for(const r of (sys.reasons||[]))add("system",RED_SYSTEM.test(r.code||"")?"bad":"warn",r.text||r.code,r.do||"");
   for(const it of ((d.auth_registry&&d.auth_registry.items)||[])){
-    if(it.status==="broken")add("auth",RED_AUTH.has(it.id)?"bad":"warn",`${it.name}: вход слетел`,[it.detail,it.restore?`Как вернуть: ${it.restore}`:""].filter(Boolean).join(" · "));
+    if(it.status==="broken")add("auth","warn",`${it.name}: вход слетел`,[it.detail,it.restore?`Как вернуть: ${it.restore}`:""].filter(Boolean).join(" · "));
     else if(it.status==="unknown"&&it.probe)add("auth","info",`${it.name}: проверка ещё не дала ответа`,it.detail||"");
   }
 
@@ -622,19 +625,19 @@ function collectAlarm(d){
   if(watch.needs_data)add("watch","info",`По ${watch.needs_data} пунктам ещё нет исходных данных`,"Они перечислены в реестре наблюдения, но не считаются активной аварией");
 
   const panels=(d.ewb_panels&&d.ewb_panels.panels)||[],pn={8772:"Пантеон",8770:"EWB",8773:"Карта"};
-  for(const p of panels.filter(x=>!x.alive))add("services","bad",`${pn[p.port]||p.task||"Панель"} (${p.port}) не отвечает`,p.note||"");
+  for(const p of panels.filter(x=>!x.alive))add("services","bad",`Страница «${pn[p.port]||p.task||p.port}» не открывается.`,`Напиши агенту: «подними ${pn[p.port]||p.port}».`);
   for(const a of ((d.nisaba&&d.nisaba.accounts)||[])){
     const raw=a.archive_state||a.state||"UNKNOWN",name=a.account==="primary"?"Нисаба · Аккаунт A":"Нисаба · Аккаунт B";
     if(raw==="BLOCKED_AUTH"||a.state==="NEEDS_TOKEN")add("services","bad",`${name}: нужна авторизация`,a.reason||"");
     else if(raw==="BLOCKED_RATE_LIMIT")add("services","warn",`${name}: сервер ограничил запросы (429)`,a.reason||"");
     else if(raw==="BLOCKED_WAF")add("services","warn",`${name}: проверка Cloudflare`,a.reason||"");
     else if(raw==="BACKFILL_PENDING")add("services","warn",`${name}: продолжается довыгрузка`,a.pending_count!=null?`в очереди ${a.pending_count}`:"");
-    else if(a.last_run_at&&!a.last_run_success&&raw!=="RUNNING"&&raw!=="CONVERSATIONS_COMPLETE")add("services","warn",`${name}: последний проход не подтверждён`,a.reason||raw);
+    else if(a.last_run_at&&!a.last_run_success&&raw!=="RUNNING"&&raw!=="CONVERSATIONS_COMPLETE")add("services","warn",`${name}: чаты в последний раз не выгрузились.`,"Если не пройдёт само, напиши агенту: «почини выгрузку чатов».");
   }
   const tr=d.treasurer||{};
-  for(const line of (tr.human_lines||[]))add("services",Object.keys(tr.paused||{}).length?"warn":"bad",`Гарпагон: ${line}`);
+  for(const line of (tr.human_lines||[]))add("services","warn",`Расходы: ${line.startsWith("HUMAN: ")?line.slice(7):line}`);
   if(d.wrong_source)add("services","bad","Хаб запущен не из канонического источника",typeof d.wrong_source==="string"?d.wrong_source:JSON.stringify(d.wrong_source));
-  for(const problem of (d.model_problems||[]))add("services","warn",`Модель недоступна: ${typeof problem==="string"?problem:JSON.stringify(problem)}`);
+  for(const problem of (d.model_problems||[]))add("services","warn",`Модель ${typeof problem==="string"?problem:(problem.model||"без имени")} сейчас недоступна.`,"Делать ничего не нужно, задачи идут другим моделям.");
 
   const cm=d.chat_memory||{},last=Date.parse(cm.last_success_utc||""),checked=Date.parse(cm.checked||"");
   const age=Number.isFinite(last)?(Date.now()-last)/1000:null,watchAge=Number.isFinite(checked)?(Date.now()-checked)/1000:null;
@@ -681,13 +684,13 @@ function alarmPopHtml(){
     const body=items.length?items.map(x=>`<div class="ai ${x.severity}"><i></i><span>${esc(x.text)}${x.detail?`<small>${esc(x.detail)}</small>`:""}</span></div>`).join(""):'<div class="alarm-okline">нет срабатываний</div>';
     return `<div class="ag"><h4>${AG_LABEL[key]}</h4>${body}</div>`
   }).join("");
-  const head=A.ok?"ЗБС — всё в порядке":A.tone==="bad"?`ПЦ — срочно, нужно решение в ближайшие полчаса: ${A.bad.length}`:`ВН — требует внимания: ${A.active.length}, срочного нет`;
-  return `<h3>${head}</h3>${groups}<div class="ag"><h4>Живые показатели накопителей</h4>${alarmMetrics(A)}</div><div class="m">ПЦ — только срочное и дорогое: умирающий диск, износ записью, нет памяти, хаб не работает, слетел вход Claude. Остальное сломанное — ВН (жёлтое) · касание — закрыть</div>`;
+  const head=A.ok?"ЗБС — всё в порядке":A.tone==="bad"?`ПЦ — срочно: идёт или грозит серьёзный ущерб (${A.bad.length})`:`ВН — требует внимания: ${A.active.length}, срочного нет`;
+  return `<h3>${head}</h3>${groups}<div class="ag"><h4>Живые показатели накопителей</h4>${alarmMetrics(A)}</div><div class="m">ПЦ — только серьёзный и дорогой ущерб: диск умирает или изнашивается записью, подменена рабочая папка хаба. Остальное сломанное — ВН (жёлтое) · касание — закрыть</div>`;
 }
 $("alarm").addEventListener("click",ev=>{ev.stopPropagation();const p=$("alarmpop"),open=p.hidden;if(open){p.innerHTML=alarmPopHtml();p.hidden=false}else p.hidden=true;$("alarm").setAttribute("aria-expanded",String(open))});
 $("alarmpop").addEventListener("click",()=>{$("alarmpop").hidden=true;$("alarm").setAttribute("aria-expanded","false")});
 document.addEventListener("keydown",e=>{if(e.key==="Escape")$("alarmpop").hidden=true});
-// Chat memory (services/chat-memory): freshness chip from chat-memory.json (written every 30 min by AIYE-ChatMemory-Watch).
+// Chat memory (Thoth, thoth.chat_memory): freshness chip from chat-memory.json (written every 30 min by AIYE-ChatMemory-Watch).
 // Staleness is judged against the browser clock too, so a dead watchdog cannot leave a green chip behind.
 function paintChatMemory(m){
   const el=$("cmem");if(!el)return;

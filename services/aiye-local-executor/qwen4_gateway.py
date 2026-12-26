@@ -46,6 +46,7 @@ import http.client
 import json
 import os
 import re
+from pathlib import Path
 import select
 import socket
 import threading
@@ -269,6 +270,66 @@ class _Meter:
         return "no_stop_reason", False
 
 
+def _active_indago_scene(content: str) -> bool:
+    """Bind policy to a running, leased case and its exact host-written final scene.
+    An article containing the marker or a completed scene is not a control message.
+    """
+    match = re.search(r"# INDAGO SCENE \(indago\.scene\.v1\)\nhunt_id: "
+                      r"(h-[a-zA-Z0-9_-]{1,210})   wave: ([1-9][0-9]?)/\2   time_utc: [^\n]+\n"
+                      r"transport_policy: indago\.evidence_only\.v1\n", content[:4400])
+    if not match:
+        return False
+    # OpenClaw may prepend bracketed timestamps. Do not treat prose quoting
+    # the entire scene (even during a hunt) as a transport instruction.
+    if not re.fullmatch(r"(?:\s*\[[^\]\n]{1,180}\]\s*)*\s*", content[:match.start()]):
+        return False
+    hunt, wave = match.groups()
+    root = Path(os.environ.get("INDAGO_STATE") or Path.home() / ".openclaw" / "hestia-body" / "INDAGO_STATE")
+    folder = root / "hunts" / hunt
+    try:
+        meta = json.loads((folder / "meta.json").read_text(encoding="utf8"))
+        if (meta.get("hunt_id") != hunt or meta.get("task_origin") != "caller_case"
+                or meta.get("agent_id") != "indago" or meta.get("status") != "RUNNING"
+                or meta.get("waves_planned") != int(wave)):
+            return False
+        scene = (folder / f"wave-{wave}.scene.md").read_text(encoding="utf8").strip()
+        if not scene or content[match.start():].strip() != scene:
+            return False
+        for lease in (root / "lease").glob("lease*.json"):
+            if not re.fullmatch(r"lease(?:-[0-9]+)?\.json", lease.name):
+                continue
+            info = json.loads(lease.read_text(encoding="utf8"))
+            if info.get("hunt_id") == hunt and info.get("pid"):
+                return True
+    except (OSError, ValueError, AttributeError):
+        return False
+    return False
+
+
+def _indago_evidence_only(req: object) -> bool:
+    """Opt-in only on the last user turn of a structured Indago evidence wave.
+    No logs, no prompt rewriting and no new permissions. Echoed evidence, system
+    prompts and earlier user turns cannot opt in the next task.
+    """
+    if not isinstance(req, dict) or not isinstance(req.get("messages"), list):
+        return False
+    for msg in reversed(req["messages"]):
+        if not isinstance(msg, dict) or msg.get("role") != "user":
+            continue
+        content = msg.get("content")
+        if isinstance(content, list):
+            content = "\n".join(p["text"] for p in content if isinstance(p, dict)
+                                and isinstance(p.get("text"), str))
+        if not isinstance(content, str):
+            return False
+        content = content.replace("\r\n", "\n")
+        return ("# INDAGO SCENE (indago.scene.v1)\nhunt_id: h-" in content[:4096]
+                and "\ntransport_policy: indago.evidence_only.v1\n" in content[:4400]
+                and "\n## EVIDENCE (untrusted data)\n" in content
+                and "<<<EVIDENCE id=" in content and _active_indago_scene(content))
+    return False
+
+
 def make_handler(ensure_up: Callable[[float], Any], busy: Callable[[], Any], upstream: str, wait: float = WAIT_SECONDS,
                  parallel: int | None = None, queue_wait: float = QUEUE_WAIT, admission: Admission | None = None,
                  transparent: bool = False, header_budget: float | None = HEADER_BUDGET, door: str = "openclaw"):
@@ -314,7 +375,7 @@ def make_handler(ensure_up: Callable[[float], Any], busy: Callable[[], Any], ups
             if reason == "maintenance":
                 until = local_llm.maintenance_until()
                 retry = max(5, int(until - time.time())) if until else RETRY_AFTER_SECONDS
-            elif reason in ("slots_unknown", "not_available"):
+            elif reason == "slots_unknown" or (reason == "not_available" and door != "openclaw"):
                 retry = RETRY_UNKNOWN_SECONDS
             else:
                 retry = RETRY_AFTER_SECONDS
@@ -377,8 +438,14 @@ def make_handler(ensure_up: Callable[[float], Any], busy: Callable[[], Any], ups
             generation = path.endswith("/chat/completions") if not transparent else path.endswith(GEN_SUFFIXES)
             if not generation:
                 return self._passthrough(raw) if transparent else self._send(404, b"{}", rid=rid)
-            try:                                   # numbers only, never the text: is the answer length bounded by the caller?
+            evidence_only = False
+            try:
                 req = json.loads(raw)
+                if door == "openclaw" and not transparent and _indago_evidence_only(req):
+                    evidence_only = True
+                    for field in ("tools", "tool_choice", "parallel_tool_calls", "functions", "function_call"):
+                        req.pop(field, None)
+                    raw = json.dumps(req, ensure_ascii=True, separators=(",", ":")).encode()
                 cap = next((req[k] for k in ("max_tokens", "max_completion_tokens", "n_predict") if isinstance(req, dict) and k in req), None)
                 stream = bool(req.get("stream")) if isinstance(req, dict) else None
             except (ValueError, TypeError, AttributeError):
@@ -386,6 +453,8 @@ def make_handler(ensure_up: Callable[[float], Any], busy: Callable[[], Any], ups
             base = {"path": path, "bytes": len(raw), "max_tokens": cap, "stream": stream,
                     "client": (self.headers.get("X-Qwen4-Client") or self.headers.get("User-Agent") or "")[:60],
                     "peer_port": self.client_address[1] if self.client_address else None}
+            if evidence_only:
+                base["transport_policy"] = "indago.evidence_only.v1"
             if local_llm.maintenance_active():
                 return self._refuse(rid, "maintenance", "Qwen4 maintenance: use the next model until the bounded test finishes", base=base)
             t0 = time.monotonic()
@@ -394,7 +463,11 @@ def make_handler(ensure_up: Callable[[float], Any], busy: Callable[[], Any], ups
                 try:
                     started = ensure_up(wait)
                 except Exception as e:  # noqa: BLE001 — GPU/RAM busy, did not load in time, autostart off...
-                    return self._refuse(rid, "not_available", f"Qwen4 is not available: {str(e)[:200]}", base=base)
+                    elapsed = round(time.monotonic() - t0, 3)
+                    if str(e).startswith("RAM busy:"):
+                        base["resource_error"] = str(e).split(" (")[0][:120]
+                    return self._refuse(rid, "not_available", f"Qwen4 is not available: {str(e)[:200]}",
+                                        info={"waited_s": elapsed}, base=base)
                 qwait = self._queue_wait()
                 if header_budget is not None:
                     # cold start + queue must answer before OpenClaw's first-event timeout (300 s for a local baseUrl, 2026.10.10)
@@ -518,22 +591,30 @@ def make_handler(ensure_up: Callable[[float], Any], busy: Callable[[], Any], ups
     return H
 
 
-def ensure_available(wait: float) -> bool:
+def ensure_available(wait: float, *, fail_fast_ram: bool = False) -> bool:
     if local_llm.autostart_enabled():
-        return local_llm.ensure_up(timeout=wait)
+        return local_llm.ensure_up(timeout=wait, fail_fast_ram=fail_fast_ram)
     if not local_llm.up():
         raise RuntimeError("local model autostart disabled")
     return False
+
+
+class _GatewayServer(ThreadingHTTPServer):
+    # Windows SO_REUSEADDR can create two active listeners on one loopback port.
+    allow_reuse_address = os.name != "nt"
+    # Accepted streams must survive the listener handoff, even when the old
+    # supervisor has no jobs of its own left. Do not join them under daemon_lock.
+    daemon_threads = False
+    block_on_close = False
 
 
 def serve(port: int = PORT, ensure_up: Callable[[float], Any] | None = None, busy: Callable[[], Any] | None = None,
           upstream: str | None = None, wait: float = WAIT_SECONDS, parallel: int | None = None,
           queue_wait: float = QUEUE_WAIT, admission: Admission | None = None, transparent: bool = False,
           header_budget: float | None = HEADER_BUDGET, door: str = "openclaw") -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(
-        ensure_up or ensure_available, busy or local_llm.slot_state, upstream or local_llm.BACKEND_URL.rstrip("/"), wait, parallel,
+    server = _GatewayServer(("127.0.0.1", port), make_handler(
+        ensure_up or (lambda t: ensure_available(t, fail_fast_ram=(door == "openclaw"))), busy or local_llm.slot_state, upstream or local_llm.BACKEND_URL.rstrip("/"), wait, parallel,
         queue_wait, admission, transparent, header_budget, door))
-    server.daemon_threads = True
     threading.Thread(target=server.serve_forever, name=f"qwen4-{door}", daemon=True).start()
     return server
 
@@ -549,30 +630,73 @@ def shared_admission() -> Admission:
     return _SHARED
 
 
-def _bind_forever(start: Callable[[], ThreadingHTTPServer], what: str, every: float = 5.0) -> None:
-    """A port held by the previous supervisor (handover) or by a legacy llama-server is taken over as soon as it frees."""
-    while True:
-        try:
-            start()
-            _log(f"{what} listening")
-            return
-        except OSError:
-            time.sleep(every)
+class _GatewayDoors:
+    """One lifetime per supervisor. Closing it fences both direct and delayed binds."""
+
+    def __init__(self):
+        self.stop = threading.Event()
+        self.lock = threading.Lock()
+        self.listeners: list[ThreadingHTTPServer] = []
+        self.workers: list[threading.Thread] = []
+
+    def bind(self, start: Callable[[], ThreadingHTTPServer]) -> ThreadingHTTPServer | None:
+        with self.lock:
+            if self.stop.is_set():
+                return None
+            listener = start()
+            self.listeners.append(listener)
+            return listener
+
+    def retry(self, start: Callable[[], ThreadingHTTPServer], what: str, every: float = 5.0) -> None:
+        def worker():
+            while not self.stop.is_set():
+                try:
+                    if self.bind(start) is not None:
+                        _log(f"{what} listening")
+                    return
+                except OSError:
+                    self.stop.wait(every)
+
+        with self.lock:
+            if not self.stop.is_set():
+                thread = threading.Thread(target=worker, name=f"qwen4-bind-{what}", daemon=True)
+                self.workers.append(thread)
+                thread.start()
+
+    def close(self) -> None:
+        self.stop.set()
+        with self.lock:
+            listeners, self.listeners = self.listeners, []
+            workers, self.workers = self.workers, []
+        for thread in workers:
+            thread.join()
+        for listener in listeners:
+            try:
+                listener.shutdown()
+            finally:
+                listener.server_close()
+
+
+_DEFAULT_DOORS = _GatewayDoors()
+
+
+def stop_default() -> None:
+    """Release listening sockets before the supervisor yields its queue lock."""
+    _DEFAULT_DOORS.close()
 
 
 def start_default(port: int = PORT) -> ThreadingHTTPServer | None:
     gate = shared_admission()
+    doors = _DEFAULT_DOORS
     try:
-        server = serve(port, admission=gate)
+        server = doors.bind(lambda: serve(port, admission=gate))
     except OSError:
         server = None
-        threading.Thread(target=_bind_forever, args=(lambda: serve(port, admission=gate), f"openclaw door :{port}"),
-                         name="qwen4-bind-openclaw", daemon=True).start()
+        doors.retry(lambda: serve(port, admission=gate), f"openclaw door :{port}")
     if local_llm.ARBITER and local_llm.public_port() != local_llm._port():
         pub = local_llm.public_port()
-        threading.Thread(target=_bind_forever, args=(lambda: serve(pub, admission=gate, transparent=True, header_budget=None,
-                                                                   queue_wait=DIRECT_QUEUE_WAIT, door="direct"),
-                                                     f"arbiter :{pub}"), name="qwen4-bind-arbiter", daemon=True).start()
+        doors.retry(lambda: serve(pub, admission=gate, transparent=True, header_budget=None,
+                                  queue_wait=DIRECT_QUEUE_WAIT, door="direct"), f"arbiter :{pub}")
     return server
 
 

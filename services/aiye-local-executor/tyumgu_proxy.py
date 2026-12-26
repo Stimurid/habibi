@@ -24,7 +24,8 @@ PORT = int(os.environ.get("AIYE_TYUMGU_PROXY_PORT", "8791"))
 CONTEXT = 32768           # the university's Qwen answers HTTP 400 when input + max output tokens exceed this
 MAX_OUTPUT = 4096         # opencode asks for 32000 output tokens by default: that alone breaks the limit; its own prompt is already ~24k tokens
 MARGIN = 256              # the server counts the input as 'at least N' and the real count can be a little higher
-UPSTREAM = "http://195.19.195.23:8088/v1"
+import tyumgu_endpoint  # noqa: E402  (direct URL or the RU-exit proxy on the VM, see tyumgu_endpoint.py)
+UPSTREAM = tyumgu_endpoint.base_url()
 TIMEOUT = 900
 MAX_PARALLEL = 1          # overridden by start_default() from routing_rules.json tyumgu_queue.max_parallel (AIYE_TYUMGU_QUEUE=off keeps this at 1)
 

@@ -25,7 +25,7 @@ DEFAULT_HOURS = 2.0
 MAX_HOURS = 24.0
 
 GATED: dict[str, dict[str, Any]] = {
-    "tyumgu": {"hosts": {"195.19.195.23"}, "model_prefixes": (), "subscription": False},
+    "tyumgu": {"hosts": {"192.0.2.50"}, "model_prefixes": (), "subscription": False},
     # Qwen MAI (Moscow Aviation Institute LiteLLM proxy). Live default_open is in the gates file, not here.
     "mai": {"hosts": {"api-ai.mai.ru", "api.ai.mai.ru"}, "model_prefixes": ("mai/",), "subscription": False},
     "gigachat": {"hosts": {"gigachat.devices.sberbank.ru", "ngw.devices.sberbank.ru", "api.giga.chat"},

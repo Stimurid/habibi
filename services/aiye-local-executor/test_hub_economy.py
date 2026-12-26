@@ -2,7 +2,8 @@
 
 * strict repair<->review loop: 1 M ordinary tokens per order, 200 K reserved per job, spend read from the receipts' token
   counts (opencode-family receipts have no usage_tokens and were 'unknown' to both gates);
-* a whole order past 1 M ordinary tokens is PAUSED for the owner (its next job waits in the queue), never cancelled;
+* a whole order past 1 M ordinary tokens is only a WARNING on the panel since owner 2026-12-22 (in the owner's own 'hold' mode it is
+  PAUSED for him: its next job waits in the queue), never cancelled;
 * the hub's paid day past 10 M is a warning on the panel, not a block, for every client.
 """
 import test_support  # noqa: F401  hermetic AIYE_* env; must stay the first import
@@ -76,12 +77,20 @@ class StrictLoopNumbers(Base):
 
 
 class OrderHold(Base):
+    """The order freeze in its 'hold' mode (the owner's own choice since 2026-12-22); the default is a warning, see test_order_hold.py."""
+
     def setUp(self):
         super().setUp()
-        self.put(self.root / "job_token_cap.json", {"enabled": True, "order_hold_tokens": 1_000_000})
+        self.put(self.root / "job_token_cap.json", {"enabled": True, "order_hold_tokens": 1_000_000, "order_hold_mode": "hold"})
 
     def test_order_under_the_line_runs(self):
         self.job("jx-aaaaaaaaaaaa", receipt=MEASURED(600_000, 100_000))
+        self.assertIsNone(order_hold.check(self.root, {"order_id": self.oid}))
+
+    def test_the_default_mode_is_a_warning_and_nothing_is_held(self):
+        self.put(self.root / "job_token_cap.json", {"enabled": True, "order_hold_tokens": 1_000_000})
+        self.job("jx-aaaaaaaaaaaa", receipt=MEASURED(800_000, 300_000))
+        self.assertEqual(order_hold.mode(self.root), "warn")
         self.assertIsNone(order_hold.check(self.root, {"order_id": self.oid}))
 
     def test_order_past_the_line_is_held_not_cancelled(self):

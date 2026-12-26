@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Карта экосистемы</title>
+<style>
+:root{--bg:#10141a;--fg:#d9e1ea;--mut:#7d8a99;--card:#18202a;--ok:#4cc38a;--bad:#e5645a;--warn:#e0b04a;--line:#263241}
+@media (prefers-color-scheme:light){:root{--bg:#f4f6f8;--fg:#1c2530;--mut:#64707e;--card:#fff;--line:#d8dee5}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif;padding:16px 20px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:22px 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
+.sub{color:var(--mut);font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card h3{margin:0 0 6px;font-size:17px;display:flex;gap:8px;align-items:center}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--mut);display:inline-block;flex:none}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}
+.chip{display:inline-block;font-size:12px;padding:1px 7px;border-radius:9px;border:1px solid var(--line);color:var(--mut);margin:0 4px 3px 0}
+.chip.ok{color:var(--ok);border-color:var(--ok)}.chip.bad{color:var(--bad);border-color:var(--bad)}.chip.warn{color:var(--warn);border-color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:4px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--mut);font-weight:500;font-size:12px}.mut{color:var(--mut)}.small{font-size:12px}
+.err{color:var(--bad);font-size:12px}
+</style></head><body>
+<h1>Карта экосистемы <span class="sub" id="upd"></span></h1>
+<div class="sub">Тихая карта, v1. «Опознано» = есть в каталоге/Proteus; «запущено» = проверено живьём в момент чтения; «устарело» = источник старше порога. У каждого блока указан источник и возраст.</div>
+<h2>Хосты</h2><div class="grid" id="hosts"></div>
+<h2>Сервисы AORUS</h2><div class="card"><table id="svc"></table><div class="small mut" id="unk" style="margin-top:8px"></div></div>
+<h2>Проекты в C:\projects</h2><div class="card"><table id="prj"></table><div class="small mut" id="pjn"></div></div>
+<h2>Источники</h2><div class="card"><table id="src"></table></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function age(now,t){if(!t)return '—';let s=Math.max(0,Math.round(now-t));return s<90?s+' с':s<5400?Math.round(s/60)+' мин':s<172800?Math.round(s/3600)+' ч':Math.round(s/86400)+' дн'}
+const chip=(t,c)=>`<span class="chip ${c||''}">${esc(t)}</span>`;
+function rec(r){return r.value?chip('опознано','ok'):chip('не опознано','warn')}
+function stale(now,t,lim){return !t||now-t>lim}
+async function load(){
+ let d;try{d=await (await fetch('data.json',{cache:'no-store'})).json()}catch(e){$('upd').textContent='· нет связи с сервисом карты';return}
+ const n=d.now;$('upd').textContent='· снимок '+new Date(n*1000).toLocaleTimeString('ru-RU');
+ $('hosts').innerHTML=d.hosts.map(h=>{
+  const t=h.tailnet,p=h.probe;
+  const tn=t.ok===false?chip('tailscale: ошибка','bad'):t.online===null?chip('в tailnet не найден','bad'):(t.online?chip('tailnet: онлайн','ok'):chip('tailnet: офлайн','bad'));
+  const dot=p&&p.ok?(t.online===false?'warn':'ok'):(t.online?'warn':'bad');
+  let body='';
+  if(p){
+   const st=stale(n,p.read_at,180);
+   body+=`<div class="small mut">опрос: ${esc(p.source)} · ${age(n,p.read_at)} назад ${st?chip('устарело','warn'):''}</div>`;
+   if(!p.ok)body+=`<div class="err">${esc(p.error)}</div>`;
+   else{
+    if(p.uptime)body+=`<div class="small mut">${esc(p.uptime)}</div>`;
+    const ports=(p.ports||[]).filter(x=>!(x.port>=49152)).map(x=>`${x.port}${x.proc?' '+x.proc:''}`);
+    body+=`<div class="small" style="margin-top:4px"><span class="mut">порты (${(p.ports||[]).length}):</span> ${esc(ports.slice(0,40).join(', '))}</div>`;
+    if(p.containers&&p.containers.length)body+=`<div class="small" style="margin-top:4px"><span class="mut">контейнеры:</span> ${p.containers.map(c=>esc(c.name+' ('+c.status+')')).join('; ')}</div>`;
+    const tk=p.tasks||[];if(tk.length)body+=`<div class="small" style="margin-top:4px"><span class="mut">задачи AIYE (${age(n,p.tasks_read_at)}):</span> ${tk.map(x=>esc(x.name)+' '+(x.state==='Running'?'▶':x.state==='Disabled'?'⏸':'·')).join('; ')}</div>`;
+    if(p.running_tasks&&p.running_tasks.length)body+=`<div class="small" style="margin-top:4px"><span class="mut">запущено задач:</span> ${p.running_tasks.length}</div>`;
+   }}
+  return `<div class="card"><h3><span class="dot ${dot}"></span>${esc(h.label)}</h3>${rec(h.recognized)}${tn}<div class="small mut">tailscale · ${age(n,t.read_at)} назад</div>${body}</div>`}).join('');
+ $('svc').innerHTML='<tr><th>Сервис</th><th>Порт</th><th>Опознан</th><th>Запущен сейчас</th><th>Слушает</th></tr>'+d.services.map(s=>{
+  const l=s.live;let run=l?(l.value===null?chip('нет данных','warn'):l.value?chip('запущено','ok'):chip('не отвечает','bad')):chip('не проверялось','');
+  if(l&&stale(n,l.read_at,180))run+=chip('устарело','warn');
+  return `<tr><td>${esc(s.name)}</td><td>${s.port}</td><td>${rec(s.recognized)}</td><td>${run}<span class="small mut"> ${l?age(n,l.read_at)+' назад':''}</span></td><td class="mut">${esc(l&&l.listener||'')}</td></tr>`}).join('');
+ $('unk').innerHTML='На AORUS слушают, но нет в каталоге (не опознано): '+(d.unknown_ports.length?d.unknown_ports.map(u=>esc(u.port+(u.proc?' '+u.proc:''))).join(', '):'нет');
+ const pr=d.projects.slice().sort((a,b)=>((b.prs||[]).length-(a.prs||[]).length)||(b.dirty-a.dirty)||((b.last_commit_ts||0)-(a.last_commit_ts||0)));
+ $('prj').innerHTML='<tr><th>Проект</th><th>Ветка</th><th>Состояние</th><th>Открытые PR</th><th>Посл. коммит</th><th>Опознан</th></tr>'+pr.map(r=>{
+  const sync=(r.ahead?chip('впереди '+r.ahead,'warn'):'')+(r.behind?chip('позади '+r.behind,'warn'):'')+(r.dirty?chip('правок '+r.dirty,'warn'):'')+(!r.ahead&&!r.behind&&!r.dirty?chip('чисто','ok'):'');
+  const prs=r.prs===null?`<span class="mut small">${r.gh?'не прочитано':'нет GitHub'}</span>`:r.prs.length?r.prs.map(p=>'#'+p.number+' '+esc(p.title.slice(0,60))).join('<br>'):'<span class="mut">—</span>';
+  return `<tr><td>${esc(r.name)}</td><td>${esc(r.branch)}</td><td>${sync}</td><td class="small">${prs}</td><td class="small mut">${r.last_commit_ts?age(n,r.last_commit_ts)+' · '+esc(r.last_subject||''):'—'}</td><td>${rec(r.recognized)}</td></tr>`}).join('');
+ $('pjn').textContent='Служебных каталогов (_*, .*) не показано: '+(d.service_dirs_count??'?')+'. Каталоги без .git не считаются проектами.';
+ $('src').innerHTML='<tr><th>Источник</th><th>Возраст</th><th>Состояние</th></tr>'+d.sources.map(s=>`<tr><td>${esc(s.source)}</td><td>${age(n,s.read_at)}</td><td>${s.ok?chip('прочитан','ok'):chip('ошибка','bad')}${s.stale?chip('устарело','warn'):''}<span class="err"> ${esc(s.error||'')}</span></td></tr>`).join('');
+}
+load();setInterval(load,15000);
+</script></body></html>

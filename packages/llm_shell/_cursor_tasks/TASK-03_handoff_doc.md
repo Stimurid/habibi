@@ -55,7 +55,7 @@ Powershell smoke-команды для: python -m aorus_llm.cli list-profiles / 
 - Phase 2.2: PowerShell router уже сделан в TASK-01 (reference), осталось интегрировать с Phase 2.1 providers.
 - Phase 2.3: fallback chain в core.run().
 - Phase 3: CALIFORNIAN_ID migration — kind: aorus_llm_shell. M0 здесь.
-- Phase 4: TyumGU plugin в profiles.json (OpenAI-compat по http://<PROVIDER_IP>:8088/v1).
+- Phase 4: TyumGU plugin в profiles.json (OpenAI-compat по http://192.0.2.50:8088/v1).
 - Phase 5A: Codex CLI как T1/T2 fallback — adapter готов в TASK-02, нужна интеграция в core.
 - Phase 5B: cursor-agent CLI когда владелец доставит.
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from array import array
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -78,6 +80,56 @@ def collect_codex(key: str = "codex", *, newer_than: Optional[str] = None) -> Op
     return None
 
 
+# Transcripts already read: {path: entry}. They are append-only and total gigabytes, and the hub asks for the day and the week every two
+# minutes: rereading them all kept ~0.6 of a core busy (2026-12-24). Each file is now read on from where the last scan stopped.
+_transcripts: dict[str, dict] = {}
+_transcripts_lock = threading.Lock()   # one scan at a time: the second window reuses what the first one has read
+_MARK_BYTES = 256
+
+
+def _usage_of(raw: bytes) -> Optional[tuple[float, int]]:
+    """(epoch seconds, tokens) of one transcript line, None when it carries no usage."""
+    if b'"usage"' not in raw or b'"assistant"' not in raw:
+        return None
+    try:
+        rec = json.loads(raw.decode("utf-8", errors="replace"))
+        if not isinstance(rec, dict) or not rec.get("timestamp"):
+            return None
+        at = datetime.fromisoformat(rec["timestamp"].replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+    u = (rec.get("message") or {}).get("usage") or {}
+    return at, sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
+
+
+def _read_transcript(path: Path, size: int, mtime_ns: int, known: Optional[dict]) -> dict:
+    """The file's usage records, reading only what was appended since `known`; a file that was not simply appended to is read afresh."""
+    if known and known["sig"] == (mtime_ns, size):
+        return known
+    with path.open("rb") as f:
+        entry = None
+        if known and size > known["offset"]:
+            f.seek(known["offset"] - len(known["mark"]))
+            if f.read(len(known["mark"])) == known["mark"]:      # the bytes before the stop point are still the same
+                entry = {**known, "at": known["at"][:], "tokens": known["tokens"][:]}
+        if entry is None:
+            f.seek(0)
+            entry = {"offset": 0, "mark": b"", "at": array("d"), "tokens": array("q")}
+        entry["tail"] = None
+        for raw in f:
+            got = _usage_of(raw)
+            if not raw.endswith(b"\n"):      # still being written: counted if complete, read again next time
+                entry["tail"] = got
+                break
+            entry["offset"] += len(raw)
+            entry["mark"] = (entry["mark"] + raw[-_MARK_BYTES:])[-_MARK_BYTES:]
+            if got:
+                entry["at"].append(got[0])
+                entry["tokens"].append(got[1])
+    entry["sig"] = (mtime_ns, size)
+    return entry
+
+
 def claude_transcript_tokens(since: datetime, now: datetime) -> int:
     """Tokens billed to the Claude plan in [since, now) across ALL local Claude Code sessions.
 
@@ -87,30 +139,24 @@ def claude_transcript_tokens(since: datetime, now: datetime) -> int:
     total = 0
     if not CLAUDE_PROJECTS.exists():
         return 0
-    cutoff = since.timestamp()
-    for path in CLAUDE_PROJECTS.rglob("*.jsonl"):
-        try:
-            if path.stat().st_mtime < cutoff:
+    lo, hi = since.timestamp(), now.timestamp()
+    with _transcripts_lock:
+        seen = set()
+        for path in CLAUDE_PROJECTS.rglob("*.jsonl"):
+            key = str(path)
+            seen.add(key)
+            try:
+                st = path.stat()               # before the read: lines added meanwhile are picked up by the next scan
+                if st.st_mtime < lo:
+                    continue
+                entry = _transcripts[key] = _read_transcript(path, st.st_size, st.st_mtime_ns, _transcripts.get(key))
+            except OSError:
                 continue
-            with path.open(encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    if '"usage"' not in line or '"assistant"' not in line:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    ts = rec.get("timestamp")
-                    if not ts:
-                        continue
-                    at = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                    if not (since <= at < now):
-                        continue
-                    u = (rec.get("message") or {}).get("usage") or {}
-                    total += int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0) \
-                        + int(u.get("output_tokens") or 0)
-        except OSError:
-            continue
+            total += sum(n for at, n in zip(entry["at"], entry["tokens"]) if lo <= at < hi)
+            if entry["tail"] and lo <= entry["tail"][0] < hi:
+                total += entry["tail"][1]
+        for key in _transcripts.keys() - seen:
+            del _transcripts[key]
     return total
 
 

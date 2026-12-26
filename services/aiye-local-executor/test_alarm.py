@@ -58,7 +58,7 @@ class AlarmChecks(unittest.TestCase):
             "root_link": {"root_link": "Junction"},
             "c_free": {"c_free_gb": 49.0},
             "temp_size": {"temp_gb": 21.0},
-            "procs": {"procs": 151},
+            "procs": {"procs": 401},
             "commit": {"commit_free_gb": 3.9},
             "sampler_stale": {"sampled_at": (NOW - timedelta(minutes=10)).isoformat()},
         }
@@ -79,7 +79,7 @@ class AlarmChecks(unittest.TestCase):
                 self.assertEqual(codes({**healthy(), **patch}), {code})
 
     def test_just_below_thresholds_stays_quiet(self):
-        m = {**healthy(), "disk_mb_s": 34.9, "c_free_gb": 50.1, "temp_gb": 19.9, "procs": 150, "commit_free_gb": 4.1,
+        m = {**healthy(), "disk_mb_s": 34.9, "c_free_gb": 50.1, "temp_gb": 19.9, "procs": 400, "commit_free_gb": 4.1,
              "recent_bad": ["jx-1", "jx-2"], "facade_restarted_at": (NOW - timedelta(minutes=31)).isoformat(),
              "supervisor": {"status": "RUNNING", "updated_at": (NOW - timedelta(seconds=59)).isoformat()}}
         self.assertEqual(codes(m), set())
@@ -151,6 +151,23 @@ class BadJobWhy(unittest.TestCase):
             (Path(d) / "jx-1").mkdir()
             (Path(d) / "jx-1" / "status.json").write_text(json.dumps({"agent": "mai", "reason": "stop=unreachable", "state": "FAILED"}), encoding="utf-8")
             self.assertEqual(alarm.bad_job_why(Path(d), ["jx-1"]), {"jx-1": "mai: stop=unreachable"})
+
+
+class DailyCadence(unittest.TestCase):
+    def test_smart_is_sampled_once_a_day_and_the_catalog_checked_hourly(self):
+        # owner 2026-12-26 (audit 2 group 2): nothing here changes by the minute
+        import inspect
+        import provider_catalog
+        self.assertEqual(alarm.T["slow_every_s"], 86400)
+        self.assertGreaterEqual(inspect.signature(provider_catalog.worker).parameters["check_every"].default, 3600)
+
+
+class NoOwnerlessNumbers(unittest.TestCase):
+    def test_process_count_219_is_normal_and_no_forced_worker_restart_every_half_hour(self):
+        # owner 2026-12-26 (audit 2 group 3): 150 processes was an agent's number; 219 python/node processes stood red on 2026-12-25
+        self.assertEqual(codes({**healthy(), "procs": 219}), set())
+        import warm_dispatch
+        self.assertGreaterEqual(warm_dispatch.MAX_AGE_S, 24 * 3600)
 
 
 if __name__ == "__main__":

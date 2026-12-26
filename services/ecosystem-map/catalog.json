@@ -1,0 +1,20 @@
+{
+  "_comment": "What the map knows in advance. Add your own hosts and services.",
+  "hosts": [
+    {
+      "id": "local",
+      "label": "This computer",
+      "tailscale": "",
+      "kind": "local-windows",
+      "proteus": null
+    }
+  ],
+  "services": [
+    {
+      "name": "Hub (panel)",
+      "host": "local",
+      "port": 8765,
+      "proteus": null
+    }
+  ]
+}

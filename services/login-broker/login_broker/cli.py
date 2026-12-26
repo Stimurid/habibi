@@ -3,16 +3,18 @@
     python -m login_broker open --url http://192.168.1.1/
     python -m login_broker open --url https://example.test/ --action json --action-url https://example.test/api/me
     python -m login_broker explain --url http://192.168.1.1/
+    python -m login_broker store --url https://example.test/ --username admin
     python -m login_broker targets
     python -m login_broker serve          # MCP server over stdio
 
-There is deliberately no --password option: the value is read from Windows
-Credential Manager inside the process.
+There is deliberately no --password option: `store` asks the
+owner for the value once at a prompt, everything else reads it from Windows Credential Manager inside the process.
 """
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import sys
 
@@ -45,6 +47,12 @@ def main(argv: list[str] | None = None) -> int:
     explain_cmd.add_argument("--url", required=True)
     explain_cmd.add_argument("--username", default=None)
 
+    store_cmd = sub.add_parser("store", help="save a password; the owner types it once at the prompt")
+    store_cmd.add_argument("--url", required=True)
+    store_cmd.add_argument("--username", required=True)
+    store_cmd.add_argument("--replace", action="store_true")
+    store_cmd.add_argument("--hidden", action="store_true", help="do not show the password while typing")
+
     sub.add_parser("targets", help="list stored entry names")
     sub.add_parser("serve", help="run the MCP server over stdio")
 
@@ -66,6 +74,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "explain":
         _print(LoginBroker().explain_target(args.url, args.username))
+        return 0
+
+    if args.command == "store":
+        host, user = credentials.host_of(args.url), args.username.strip()
+        if not host or not user:
+            parser.error("host and username are required")
+        target = f"{credentials.SECRET_PREFIX}web/{host}.{user}"
+        if credentials.exists(target) and not args.replace:
+            _print({"status": "exists", "target": target, "message": "use --replace to overwrite"})
+            return 2
+        ask = getpass.getpass if args.hidden else input
+        credentials.write(target, ask(f"Password for {user} at {host}: "), user=user)
+        _print({"status": "ok", "target": target})
         return 0
 
     if args.command == "targets":

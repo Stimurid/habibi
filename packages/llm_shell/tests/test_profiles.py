@@ -17,7 +17,7 @@ def test_profiles_json_loads():
     data = load_profiles()
     assert "profiles" in data
     assert "general" in data["profiles"]
-    assert "code" in data["profiles"]
+    assert "reasoning" in data["profiles"]
 
 
 def test_tiers_yaml_loads():
@@ -29,7 +29,7 @@ def test_tiers_yaml_loads():
 
 class TestResolveProfile:
     def test_general_llamacpp(self):
-        # 2026-11-26: qwen3.5:9b left Ollama; general runs on Qwen3.6-35B-A3B in llama-server.
+        # 2026-11-26: general runs on the resident Qwen4 in llama-server.
         rc = resolve_profile("general")
         assert rc.provider_family == "llamacpp"
         assert rc.litellm_model == "openai/qwen4-35b-a3b"
@@ -37,20 +37,9 @@ class TestResolveProfile:
         assert rc.api_key_secret_uri == "local-noauth"
         assert rc.think is False
 
-    def test_control_still_ollama(self):
-        rc = resolve_profile("control")
-        assert rc.provider_family == "ollama"
-        assert rc.litellm_model == "ollama_chat/phi4-mini:3.8b"
-        assert rc.api_key_secret_uri is None
-
     def test_reasoning_has_think(self):
         rc = resolve_profile("reasoning")
         assert rc.think is True
-
-    def test_code_profile_is_paused_until_ram_upgrade(self):
-        # Owner 2026-10-11: the 14B coder hangs the machine; it must not be resolvable.
-        with pytest.raises(ProfileResolutionError, match="paused_until_ram_upgrade"):
-            resolve_profile("code")
 
     def test_unknown_profile_raises(self):
         with pytest.raises(ProfileResolutionError, match="not in profiles.json"):
@@ -60,9 +49,9 @@ class TestResolveProfile:
 class TestResolveTier:
     def test_T0_local_scan(self):
         rt = resolve_tier("T0")
-        # T0 primary is `control` profile (phi4-mini)
-        assert rt.primary_call.provider_family == "ollama"
-        assert "phi4-mini" in rt.primary_call.litellm_model
+        # T0 runs on the resident Qwen4: small local models are not for text work.
+        assert rt.primary_call.provider_family == "llamacpp"
+        assert "qwen4-35b-a3b" in rt.primary_call.litellm_model
 
     def test_T1_simple_code_falls_back_to_general_in_phase1(self):
         rt = resolve_tier("T1")
@@ -86,9 +75,9 @@ class TestResolveTier:
         with pytest.raises(ProfileResolutionError, match="no resolvable entry"):
             resolve_tier("T4")
 
-    def test_T2_has_no_local_fallback_while_the_coder_is_paused(self):
+    def test_T2_has_no_local_fallback(self):
         # T2 = codex_cli / cursor_agent (cloud CLIs live in the executor, not in this HTTP shell)
-        # then the code profile, which is paused: nothing resolvable here.
+        # there is no local code model: nothing resolvable here.
         with pytest.raises(ProfileResolutionError, match="no resolvable entry"):
             resolve_tier("T2")
 
@@ -106,7 +95,7 @@ class TestResolveTier:
         opened = resolve_tier("T3")
         chain = [opened.primary_call, *opened.fallback_calls]
         tyumgu = next(c for c in chain if c.provider_family == "tyumgu")
-        assert tyumgu.base_url == "http://195.19.195.23:8088/v1"
+        assert tyumgu.base_url == "http://192.0.2.50:8088/v1"
         assert tyumgu.api_key_secret_uri == "secret://llm/tyumgu/queue-token"
 
     def test_resolve_remote_providers(self):

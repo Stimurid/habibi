@@ -44,7 +44,7 @@ MODELS = [
 MANUAL_META = {"tyumgu:qwen3.8-27b-w4a16-awq": {"context_length": 32768, "supports_tools": True, "modality": "text->text"}}
 ENDPOINTS = {"openrouter": ("https://openrouter.ai/api/v1/chat/completions", "secret://llm/openrouter/api-key"),
              "minimax": ("https://api.minimaxi.chat/v1/chat/completions", "secret://llm/minimax/api-key"),
-             "tyumgu": ("http://195.19.195.23:8088/v1/chat/completions", "secret://llm/tyumgu/queue-token")}
+             "tyumgu": (__import__("tyumgu_endpoint").base_url() + "/chat/completions", "secret://llm/tyumgu/queue-token")}
 
 
 def _extract_code(text: str) -> str:

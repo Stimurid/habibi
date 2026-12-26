@@ -158,6 +158,32 @@ def _short_complete_json_answer(spec: dict[str, Any], visible: str) -> bool:
 
 
 
+_JSON_DEMAND_RE = re.compile(
+    r"(?:\b(?:return|output|respond|reply|answer|produce|emit)\b[^.\n]{0,40}\bjson\b[^.\n]{0,24}\bonly\b"
+    r"|\bjson[- ]only\b|\bonly\s+(?:a\s+)?(?:valid\s+)?json\b"
+    r"|(?:верни|выведи|ответь)[^.\n]{0,30}\bjson\b[^.\n]{0,24}\bтолько\b|только\s+json\b)",
+    re.IGNORECASE)
+
+
+def demands_json_answer(prompt_text: str) -> bool:
+    """The prompt itself says the answer is JSON only (structural contract, not a guess about meaning)."""
+    return bool(prompt_text) and bool(_JSON_DEMAND_RE.search(prompt_text))
+
+
+def contains_json_value(text: str) -> bool:
+    """True when the output holds at least one parseable non-empty JSON object/array (bare, fenced or after prose)."""
+    dec = json.JSONDecoder()
+    for m in re.finditer(r"[{\[]", text or ""):
+        try:
+            value, _ = dec.raw_decode(text[m.start():])
+        except ValueError:
+            continue
+        if isinstance(value, (dict, list)) and value:
+            return True
+    return False
+
+
+
 def git_worktree_evidence(head_at_start: str, head_at_end: str, status_short: str) -> dict[str, Any]:
     """Bounded git facts: commit advance and/or dirty worktree count as a code deliverable."""
     start = (head_at_start or "").strip()
@@ -328,7 +354,8 @@ def max_turns_fix(n: int, trace: Optional[dict[str, Any]]) -> str:
 def classify(spec: dict[str, Any], state: str, exit_code: Optional[int], stdout: str, stderr: str,
              seconds: float, prompt_chars: int,
              git_evidence: Optional[dict[str, Any]] = None,
-             trace: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+             trace: Optional[dict[str, Any]] = None,
+             prompt_text: str = "") -> Optional[dict[str, Any]]:
     """None when the job looks healthy; otherwise a diagnosis dict."""
     both = stdout + "\n" + stderr
     agent = spec.get("agent", "")
@@ -402,14 +429,30 @@ def classify(spec: dict[str, Any], state: str, exit_code: Optional[int], stdout:
                      "retry_next_provider",
                      quality="NO_CODE_DELIVERABLE",
                      git_evidence=git_evidence)
+        # Only the keeper's signed, single-line participation protocol is short by design.
+        control = (spec.get("external_transport")=="SWARM" and spec.get("mode")=="audit"
+                   and re.fullmatch(r"swarm:[\w.-]+:[\w.-]+:proposal", spec.get("purpose") or "")
+                   and re.fullmatch(r"(?i)(TAKE|PASS|HELP|ASK)\s*\|\s*\S.{4,799}",visible.strip()))
         if (prompt_chars >= SUBSTANTIAL_TASK_CHARS and len(visible) < EMPTY_ANSWER_CHARS
-                and not _short_complete_json_answer(spec, visible)):
+                and not control and not _short_complete_json_answer(spec, visible)):
             reasoning_only = bool(stdout.strip()) and not visible
             return d("suspect_empty",
                      "exit 0 but no real answer: " + ("only a reasoning block was printed" if reasoning_only
                                                       else f"{len(visible)} visible characters for a {prompt_chars}-character task"),
-                     "treat the job as NOT done; retry on another provider or a higher model tier",
+                     "treat the job as NOT done; retry on another provider or a higher model tier. A reasoning model that printed nothing usually spent its whole "
+                     "output cap on thinking (opencode step finish=length): shrink the task or raise the model's output limit",
                      "retry_next_provider", visible[:200] or stdout[:200], quality="SUSPECT_EMPTY")
+        if (spec.get("mode") != "code" and demands_json_answer(prompt_text)
+                and not contains_json_value(visible)):
+            # Bug-01MAC2B08JWX (2026-12-21): a MAI/opencode run read three files, printed 359 characters of planning prose and
+            # stopped with exit 0; the prompt said "Return JSON only". The contract is structural: no JSON value -> no answer.
+            tail = visible.rstrip()[-120:]
+            return d("suspect_empty",
+                     f"exit 0 but the prompt demands a JSON-only answer and the output holds no JSON value ({len(visible)} visible characters, "
+                     "only planning/preamble prose); the model stopped before producing the artifact",
+                     "treat the job as NOT done; retry on another provider or a higher tier. Typical causes: the model ended its turn "
+                     "right after announcing a tool call (early stop), hit its output cap, or ran out of turns",
+                     "retry_next_provider", tail, quality="SUSPECT_EMPTY", reason_code="answer_missing_requested_json")
         line = _marker_line(SAFETY_RE, visible)
         if line:
             return d("safety_denial", "provider reported an explicit safety denial",
@@ -614,3 +657,135 @@ def live_snapshot(folder: Path, root_pid: Optional[int], sample_seconds: float =
     return {"alive": alive, "cpu_seconds_in_window": round(cpu, 2), "window_seconds": sample_seconds,
             "log_growth_bytes": grew, "child_processes": len(tree2), "leaf_processes": leaves[:6],
             "verdict": verdict, "hint": hint}
+
+
+# --- cheap live-work signal (K12, owner 2026-12-22) ----------------------------------------------
+# The idle kill used to be a blind timer: a job that wrote NOTHING to its logs for N seconds was killed,
+# even while it was busy (a long tool call, a model thinking, a network wait). The launcher must kill only
+# when it can PROVE the job is idle: no log growth AND no CPU progress of the process tree.
+#
+# `live_snapshot` above answers that question for a human (`executor.py why`) but it samples twice with a
+# sleep in between and spawns PowerShell: too heavy for the launcher's 5-second poll. The probe below is
+# the cheap sibling: cumulative CPU seconds of the process tree, read from the OS counters. psutil-free,
+# Windows-safe, and it never touches the processes (it only reads counters).
+
+def _cpu_tree_windows(root_pid: int) -> Optional[tuple[bool, float]]:
+    """(measurable, cpu_seconds) for the process tree under root_pid on Windows. None = not measurable."""
+    import ctypes
+    from ctypes import wintypes
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    except (AttributeError, OSError):
+        return None
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long),
+                    ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.GetProcessTimes.restype = wintypes.BOOL
+    kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(ctypes.c_ulonglong)] * 4
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)      # TH32CS_SNAPPROCESS
+    if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+        return None
+    parents: dict[int, list[int]] = {}
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        if kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+            while True:
+                parents.setdefault(int(entry.th32ParentProcessID), []).append(int(entry.th32ProcessID))
+                if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                    break
+    finally:
+        kernel32.CloseHandle(snapshot)
+    tree: list[int] = []
+    stack = [int(root_pid)]
+    while stack:
+        current = stack.pop()
+        for child in parents.get(current, ()):
+            tree.append(child)
+            stack.append(child)
+    total = 0.0
+    for pid in [int(root_pid)] + tree:
+        handle = kernel32.OpenProcess(0x1000, False, pid)           # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            continue
+        try:
+            creation = ctypes.c_ulonglong()
+            exited = ctypes.c_ulonglong()
+            kernel = ctypes.c_ulonglong()
+            user = ctypes.c_ulonglong()
+            if kernel32.GetProcessTimes(handle, ctypes.byref(creation), ctypes.byref(exited),
+                                        ctypes.byref(kernel), ctypes.byref(user)):
+                total += (kernel.value + user.value) / 1e7
+        finally:
+            kernel32.CloseHandle(handle)
+    return True, total
+
+
+def _cpu_tree_proc(root_pid: int) -> Optional[tuple[bool, float]]:
+    """(measurable, cpu_seconds) for the process tree under root_pid on Linux (/proc). None = not measurable."""
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return None
+    try:
+        ticks = float(os.sysconf("SC_CLK_TCK"))
+    except (AttributeError, ValueError, OSError):
+        return None
+    if ticks <= 0:
+        return None
+    parents: dict[int, list[int]] = {}
+    times: dict[int, float] = {}
+    try:
+        entries = [entry for entry in proc.iterdir() if entry.name.isdigit()]
+    except OSError:
+        return None
+    for entry in entries:
+        try:
+            stat = (entry / "stat").read_text(errors="replace")
+            tail = stat[stat.rindex(")") + 1:].split()      # the comm field may contain spaces
+            pid = int(entry.name)
+            parents.setdefault(int(tail[1]), []).append(pid)
+            times[pid] = (int(tail[11]) + int(tail[12])) / ticks
+        except (OSError, ValueError, IndexError):
+            continue
+    tree: list[int] = []
+    stack = [int(root_pid)]
+    while stack:
+        current = stack.pop()
+        for child in parents.get(current, ()):
+            tree.append(child)
+            stack.append(child)
+    return True, sum(times.get(pid, 0.0) for pid in [int(root_pid)] + tree)
+
+
+def live_work_signal(root_pid: Optional[int]) -> tuple[bool, float]:
+    """(measurable, cpu_seconds): the cumulative CPU time of the job's process tree (root included).
+
+    measurable=False means this platform cannot answer. A signal that cannot be read is NOT proof of a
+    hang, so the caller must not kill on it (owner 2026-12-22: no silent killers; the wall-clock limit
+    stays as the backstop).
+    """
+    if not root_pid:
+        return False, 0.0
+    probe = _cpu_tree_windows if os.name == "nt" else _cpu_tree_proc
+    try:
+        result = probe(int(root_pid))
+    except Exception:  # noqa: BLE001 - a broken probe must never kill a job
+        return False, 0.0
+    return result if result is not None else (False, 0.0)

@@ -17,7 +17,7 @@ import sqlite3
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from tzutil import zone as ZoneInfo
 
 MAX_TOKENS = 10**12
 SCHEMA = 1

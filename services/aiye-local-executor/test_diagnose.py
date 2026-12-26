@@ -231,5 +231,39 @@ class ClassifyTests(unittest.TestCase):
         self.assertIsNone(dg.parse_resets_at("usage limit reached, no reset given"))
 
 
+class JsonOnlyContractTests(unittest.TestCase):
+    """Bug-01MAC2B08JWX: exit 0 + planning preamble must not pass when the prompt demands JSON only."""
+    PROMPT = "Read two files. Produce one article. Return JSON only with schema=X and all required fields. Do not edit files."
+    PREAMBLE = ("I'll start by reading the contract.\nNow let me check the directory structure:\n"
+                "The validate_article.py file is key. Let me read it:")
+    SPEC = {"agent": "mai", "model": "mai/qwen3.8-27b", "role": "classify", "mode": "audit"}
+
+    def run_cls(self, out, prompt=None):
+        d = dg.classify(self.SPEC, "SUCCEEDED", 0, out, "", 260, 700, prompt_text=self.PROMPT if prompt is None else prompt)
+        return d
+
+    def test_preamble_without_json_is_suspect_empty(self):
+        d = self.run_cls(self.PREAMBLE * 2)
+        self.assertEqual(d["class"], "suspect_empty")
+        self.assertEqual(d["quality"], "SUSPECT_EMPTY")
+        self.assertEqual(d["reason_code"], "answer_missing_requested_json")
+
+    def test_real_json_answer_passes_bare_fenced_and_after_prose(self):
+        body = '{"schema":"X","title":"A","claims":[{"unit_ids":["u1"],"text":"' + 'x' * 260 + '"}]}'
+        for out in (body, "```json\n" + body + "\n```", "Here is the article:\n" + body):
+            with self.subTest(out=out[:20]):
+                self.assertIsNone(self.run_cls(out))
+
+    def test_no_json_demand_keeps_old_behaviour(self):
+        self.assertIsNone(self.run_cls(self.PREAMBLE * 2, prompt="Summarize the repo structure in prose. " * 20))
+
+    def test_empty_json_does_not_count(self):
+        self.assertEqual(self.run_cls("Result: {} " + self.PREAMBLE)["class"], "suspect_empty")
+
+    def test_russian_demand(self):
+        d = self.run_cls(self.PREAMBLE * 2, prompt="Прочитай файлы и верни JSON только по схеме Y.")
+        self.assertEqual(d["class"], "suspect_empty")
+
+
 if __name__ == "__main__":
     unittest.main()

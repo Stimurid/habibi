@@ -204,6 +204,20 @@ class WrongBaseGuardTests(ExecBase):
             self.assertEqual(ex.start_daemon(self.root), 1234)
         launch.assert_not_called()
 
+    def test_start_daemon_reuses_live_pid_inside_start_grace_after_health_stale(self):
+        # A stale health observation is not permission to relaunch a live
+        # supervisor. Pin the interval between health and startup thresholds.
+        age = (ex.HEARTBEAT_STALE_SECONDS + ex.START_ALIVE_GRACE_SECONDS) / 2
+        self.assertGreater(age, ex.HEARTBEAT_STALE_SECONDS)
+        self.assertLess(age, ex.START_ALIVE_GRACE_SECONDS)
+        self.heartbeat(1234, age=age)
+        with patch.object(ex, "_pid_alive", return_value=True), \
+             patch.object(ex, "_launch_via_wmi") as launch, \
+             patch.object(ex.subprocess, "Popen") as fallback:
+            self.assertEqual(ex.start_daemon(self.root), 1234)
+        launch.assert_not_called()
+        fallback.assert_not_called()
+
     def test_start_daemon_launches_for_stale_or_dead_heartbeat(self):
         # T-6 (24.11.2026): a LIVE pid stays "up" for START_ALIVE_GRACE_SECONDS (the dispatch loop can stall 20-130 s), so only a
         # heartbeat older than that grace window relaunches a live pid; a dead pid relaunches at any age.
@@ -213,11 +227,14 @@ class WrongBaseGuardTests(ExecBase):
                 new_pid = old_pid + 10000
                 calls = iter((alive, True) if alive else (False, True))
                 with patch.object(ex.os, "name", "nt"), \
+                     patch.object(ex, "supervisor_python", return_value=sys.executable), \
+                     patch.object(ex.subprocess, "Popen") as fallback, \
                      patch.object(ex, "_launch_via_wmi", return_value=new_pid) as launch, \
                      patch.object(ex, "_pid_alive", side_effect=lambda _pid: next(calls)), \
                      patch.object(ex.time, "sleep", side_effect=lambda _: self.heartbeat(new_pid)):
                     self.assertEqual(ex.start_daemon(self.root), new_pid)
                 launch.assert_called_once_with(self.root, False, False)
+                fallback.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -26,6 +26,30 @@ class SupervisorLifecycleTests(unittest.TestCase):
     def events(self):
         return [json.loads(line) for line in (self.root / "logs" / "events.jsonl").read_text().splitlines()]
 
+    def test_handover_retires_qwen_doors_before_unlock(self):
+        from contextlib import ExitStack
+        import qwen4_gateway
+        events = []
+        lock = MagicMock()
+        lock.__enter__.return_value.release.side_effect = lambda: events.append("unlock")
+        ex.json_write(self.root / "handover.request", {"pid": os.getpid() + 1})
+        with ExitStack() as stack:
+            for obj, name, value in (
+                    (ex, "daemon_lock", lock), (ex, "git", "testsha"),
+                    (ex.tyumgu_proxy, "start_default", None), (ex.reachability, "start", None),
+                    (ex.threading, "Thread", MagicMock()), (ex.dashboard, "start_thread", None),
+                    (ex.dashboard, "stop", None), (ex, "recover_state", []),
+                    (ex, "interrupt_orphans", None), (ex, "reap", None),
+                    (ex, "slot_config", ex.DEFAULT_SLOTS), (ex, "effective_total", 6),
+                    (ex, "memory_status", {}), (ex, "gpu_status", {})):
+                stack.enter_context(patch.object(obj, name, return_value=value))
+            stack.enter_context(patch.object(qwen4_gateway, "start_default",
+                                             side_effect=lambda: events.append("start")))
+            stack.enter_context(patch.object(qwen4_gateway, "stop_default",
+                                             side_effect=lambda: events.append("retired")))
+            ex.daemon(self.root, takeover=True)
+        self.assertEqual(events, ["start", "retired", "unlock"])
+
     def heartbeat(self, pid):
         ex.json_write(self.root / "supervisor.json", {"pid": pid, "status": "RUNNING",
                       "created_at": ex.utc(), "updated_at": ex.utc()})
@@ -101,7 +125,7 @@ class SupervisorLifecycleTests(unittest.TestCase):
         cm = MagicMock()
         cm.__enter__.return_value = lock
         with patch.object(ex, "daemon_lock", return_value=cm), patch.object(ex, "git", return_value="newsha"), \
-             patch.object(ex.tyumgu_proxy, "start_default", return_value=None), \
+             patch("qwen4_gateway.start_default"), patch.object(ex.tyumgu_proxy, "start_default", return_value=None), \
              patch.object(ex.reachability, "start"), patch.object(ex.threading, "Thread"), \
              patch.object(ex.dashboard, "start_thread"), patch.object(ex, "recover_state", return_value=[]), \
              patch.object(ex, "interrupt_orphans"), patch.object(ex, "reap"), \

@@ -226,7 +226,7 @@ def repo_creation(name: str, marker: Path | None = None):
         new_repo_path(name)
         if os.path.lexists(path):
             raise ValueError(f"new_repo path appeared during initialization: {path}")
-        staging.rename(path)
+        _publish_dir(staging, path)
         staging = None
         yield resolve_repo(str(path)), "created"
     finally:
@@ -243,6 +243,26 @@ def init_repo(name: str) -> tuple[Path, str]:
     """Initialize a standalone checkout; submit() uses repo_creation as a transaction."""
     with repo_creation(name) as result:
         return result
+
+
+def _publish_dir(staging: Path, path: Path, *, attempts: int = 10, pause: float = 0.2) -> None:
+    """Rename the staged directory into place, retrying a Windows handle that is not free yet.
+
+    A freshly written git checkout is picked up by the file indexer and the antivirus; while they
+    hold a file inside the staging directory the rename fails with WinError 5 (access denied), and
+    the intake dies on a lock it does not own. The publication stays atomic: the retry repeats the
+    same rename, it never moves a partial tree, and a path that appeared meanwhile is still refused.
+    """
+    for attempt in range(attempts):
+        try:
+            staging.rename(path)
+            return
+        except PermissionError:
+            if os.path.lexists(path):
+                raise ValueError(f"new_repo path appeared during initialization: {path}") from None
+            if attempt == attempts - 1:
+                raise
+            time.sleep(pause)
 
 
 def _remove_readonly(func: Callable[..., Any], path: str, exc_info: Any) -> None:
@@ -476,7 +496,7 @@ def run_preflight(
         blocks.append("code mode requires allow_edits=true")
 
     bounds = {
-        "max_seconds": int(spec.get("max_seconds", 900)),
+        "max_seconds": int(spec.get("max_seconds", 3600)),
         "output_paths": _safe_job_output_paths(root, job_id),
     }
 
@@ -505,7 +525,22 @@ def run_preflight(
 
     repo_s = spec.get("repo")
     project_target = authority["project_target"]
-    if project_target and not repo_s:
+    # Chiron prompt-only jobs carry bounded source passages in the prompt; the
+    # exact model is enforced earlier by executor.validate. Other project or
+    # mounted-context jobs retain the repository requirement.
+    chiron_answer_only = (
+        str(project_target or "").strip().casefold() == "chiron-didakt"
+        and str(mode or "").lower() == "audit"
+        and not repo_s
+        and not spec.get("actor_mount")
+        and not spec.get("goal_doc")
+        and not spec.get("drive_tools")
+        and not spec.get("tools")
+        and not spec.get("allow_edits")
+        and str(spec.get("kind") or "").lower() not in ("code", "structured")
+        and str(spec.get("role") or "").lower() not in ("implement", "fix")
+    )
+    if project_target and not repo_s and not chiron_answer_only:
         blocks.append("project_target set but no repo path supplied")
     if mode == "code" and not repo_s:
         blocks.append(missing_repo_help())

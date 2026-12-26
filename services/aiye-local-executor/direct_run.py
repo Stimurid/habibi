@@ -91,7 +91,8 @@ def anthropic(model_id: str, prompt: str) -> tuple[str, dict]:
     u = d.get("usage") or {}
     return "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text"), {
         "input": int(u.get("input_tokens") or 0), "output": int(u.get("output_tokens") or 0),
-        "cache_read": int(u.get("cache_read_input_tokens") or 0), "cache_write": int(u.get("cache_creation_input_tokens") or 0)}
+        "cache_read": int(u.get("cache_read_input_tokens") or 0), "cache_write": int(u.get("cache_creation_input_tokens") or 0),
+        "finish": "length" if d.get("stop_reason") == "max_tokens" else None}
 
 
 def openai_compatible(base: str, key: str, model_id: str, prompt: str, timeout: float = 600,
@@ -102,7 +103,8 @@ def openai_compatible(base: str, key: str, model_id: str, prompt: str, timeout: 
              timeout=timeout, cafile=cafile)
     msg = ((d.get("choices") or [{}])[0].get("message") or {})
     u = d.get("usage") or {}
-    return (msg.get("content") or "").strip(), {"input": int(u.get("prompt_tokens") or 0), "output": int(u.get("completion_tokens") or 0), "cache_read": 0, "cache_write": 0}
+    return (msg.get("content") or "").strip(), {"input": int(u.get("prompt_tokens") or 0), "output": int(u.get("completion_tokens") or 0), "cache_read": 0, "cache_write": 0,
+                                                "finish": "length" if (d.get("choices") or [{}])[0].get("finish_reason") == "length" else None}
 
 
 def mai(model_id: str, prompt: str) -> tuple[str, dict]:
@@ -114,7 +116,15 @@ def mai(model_id: str, prompt: str) -> tuple[str, dict]:
     timeout = float(os.environ.get("AIYE_MAI_TIMEOUT") or MAI_TIMEOUT)
     cafile = mai_endpoint.cafile(MAI_BASE_URL)
     try:
-        return openai_compatible(MAI_BASE_URL, key, model_id, prompt, timeout=timeout, cafile=cafile)
+        try:
+            return openai_compatible(MAI_BASE_URL, key, model_id, prompt, timeout=timeout, cafile=cafile)
+        except SystemExit as first:
+            # bug-01MAAS1F4E: one stray upstream timeout on a short exact-model prompt (about 1 in 100 MAI calls) killed the whole job; the
+            # same model, same prompt, once more (no other model, no fallback). Any other error stays final.
+            if not str(first.code).startswith("upstream timeout"):
+                raise
+            print(f"mai: {first.code}; retrying once on the same model {model_id}", file=sys.stderr)
+            return openai_compatible(MAI_BASE_URL, key, model_id, prompt, timeout=timeout, cafile=cafile)
     finally:
         key = None
 
@@ -136,6 +146,23 @@ def gemini_web_answer(prompt: str) -> tuple[str, dict]:
     return res["text"], {"input": res["prompt_tokens"], "output": res["completion_tokens"], "cache_read": 0, "cache_write": 0}
 
 
+def chat_web_answer(agent: str, prompt: str) -> tuple[str, dict]:
+    """DeepSeek / Qwen / Z.ai WEB chat through the local chat-dom endpoint (chat_web.py): same rules as gemini_web_answer. Counts are estimates (chars / 4)."""
+    import chat_web
+    t0 = time.time()
+    job = os.environ.get("AIYE_EXEC_JOB_ID")
+    try:
+        res = chat_web.ask(agent, prompt)
+    except chat_web.HumanStop as stop:
+        chat_web.write_receipt(ROOT, agent, job, prompt, None, time.time() - t0, "human:" + stop.kind)
+        raise SystemExit(str(stop)) from None
+    except RuntimeError as exc:
+        chat_web.write_receipt(ROOT, agent, job, prompt, None, time.time() - t0, "error")
+        raise SystemExit(str(exc)) from None
+    chat_web.write_receipt(ROOT, agent, job, prompt, res, time.time() - t0, "ok" if res["text"] else "empty")
+    return res["text"], {"input": res["prompt_tokens"], "output": res["completion_tokens"], "cache_read": 0, "cache_write": 0}
+
+
 def cost_usd(model: str, u: dict) -> float:
     p = PRICES.get(model)
     if not p:
@@ -147,6 +174,9 @@ def run_agent(agent: str, model: str, prompt: str) -> tuple[str, dict]:
     model_id = model.split("/", 1)[1] if "/" in model else model
     if agent == "anthropic":
         return anthropic(model_id, prompt)
+    if agent == "local" and model == "local/qwen4-35b-a3b":
+        return openai_compatible(os.environ.get("AIYE_LOCAL_LLM_URL","http://127.0.0.1:8089/v1"),
+                                 "local", model_id, prompt)
     if agent == "tyumgu":
         sys.path.insert(0, str(_HERE))
         import tyumgu_proxy
@@ -157,7 +187,9 @@ def run_agent(agent: str, model: str, prompt: str) -> tuple[str, dict]:
         return mai(model_id, prompt)
     if agent == "gemini_web":
         return gemini_web_answer(prompt)
-    raise SystemExit("direct runs support only anthropic, tyumgu, openrouter, mai and gemini_web")
+    if agent in ("deepseek_web", "qwen_web", "zai_web"):
+        return chat_web_answer(agent, prompt)
+    raise SystemExit("direct runs support only anthropic, tyumgu, openrouter, mai, gemini_web, deepseek_web, qwen_web and zai_web")
 
 
 def main() -> int:
@@ -170,7 +202,8 @@ def main() -> int:
     t0 = time.time()
     text, usage = run_agent(a.agent, a.model, prompt)
     cost = round(cost_usd(a.model, usage), 6)
-    rec = {"at_ms": int(time.time() * 1000), "agent": a.agent, "model": a.model, "job": os.environ.get("AIYE_EXEC_JOB_ID"), "seconds": round(time.time() - t0, 1), "cost_usd": cost, **usage}
+    truncated = usage.get("finish") == "length"
+    rec = {"at_ms": int(time.time() * 1000), "agent": a.agent, "model": a.model, "job": os.environ.get("AIYE_EXEC_JOB_ID"), "seconds": round(time.time() - t0, 1), "cost_usd": cost, **{k: v for k, v in usage.items() if k != "finish"}, "truncated": truncated}
     try:
         with (ROOT / "direct_usage.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec) + chr(10))
@@ -178,6 +211,11 @@ def main() -> int:
         pass
     sys.stdout.buffer.write((text + chr(10)).encode("utf-8"))
     print(_redact(f"direct run: {a.agent}/{model_id}, input {usage['input']} output {usage['output']} cache_read {usage['cache_read']} cache_write {usage['cache_write']} tokens, ${cost}"), file=sys.stderr)
+    if truncated:
+        # bug-01MAAK1P0GDRGT0R18QJPN1D1F: the cut answer (invalid JSON/JSONL tail) used to end exit 0 = SUCCEEDED. The partial text stays in stdout.
+        print(f"OUTPUT_TRUNCATED: the model hit the output cap ({usage['output']} tokens, finish_reason=length); the answer is incomplete. "
+              "Split the task, ask for less, or raise the cap.", file=sys.stderr)
+        return 3
     return 0 if text.strip() else 1
 
 

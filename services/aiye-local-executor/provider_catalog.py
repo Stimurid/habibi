@@ -43,7 +43,7 @@ UNKNOWN_MODEL_RE = re.compile(
     r"(?:does not exist|not found)[^\n]{0,40}model")
 ENDPOINTS: dict[str, dict[str, str]] = {
     "mai": {"base": __import__("mai_endpoint").base_url(), "key": "secret://llm/mai/api-key", "gate": "mai", "info": "/model/info"},
-    "tyumgu": {"base": "http://195.19.195.23:8088/v1", "key": "secret://llm/tyumgu/queue-token", "gate": "tyumgu", "info": ""},
+    "tyumgu": {"base": __import__("tyumgu_endpoint").base_url(), "key": "secret://llm/tyumgu/queue-token", "gate": "tyumgu", "info": ""},
 }
 
 
@@ -174,7 +174,7 @@ def fetch_live(provider: str) -> dict[str, dict[str, Any]]:
     key = llm_secrets.resolve(ep["key"])
     if not key:
         raise RuntimeError("SecretRef unavailable: " + ep["key"])
-    cafile = __import__("mai_endpoint").cafile(ep["base"]) if provider == "mai" else (None if ep["base"].startswith("http://") else RUSSIAN_TRUSTED_CA_BUNDLE)
+    cafile = __import__("mai_endpoint").cafile(ep["base"]) if provider == "mai" else None   # tyumgu: plain http directly, or a public Let's Encrypt cert on the RU-exit proxy: system store either way
     try:
         models = _http_get_json(ep["base"] + "/models", key, cafile)
         info: dict[str, Any] | None = None
@@ -246,8 +246,8 @@ def tick(root: Path, now: float | None = None, force: bool = False, fetch: Calla
     return out
 
 
-def worker(root: Path, stop: Any, emit: Callable[..., None], check_every: float = 600.0) -> None:
-    """Supervisor thread: checks every ten minutes whether the daily sweep is due; never raises. A change of the model set is an INFORMATION event."""
+def worker(root: Path, stop: Any, emit: Callable[..., None], check_every: float = 3600.0) -> None:
+    """Supervisor thread: checks hourly (was every ten minutes, owner 2026-12-26: the sweep itself is a daily one) whether the daily sweep is due; never raises. A change of the model set is an INFORMATION event."""
     while not stop.is_set():
         try:
             for rec in tick(root):

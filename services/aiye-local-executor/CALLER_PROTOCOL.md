@@ -123,6 +123,17 @@ If you put one or more tasks on the hub, you do at least ONE piece of the work y
 7. **Rate the result.** `aiye-exec rate <job> accepted|rework|rejected` (MCP `executor_rate`): this is what teaches the
    hub which model works for which role.
 
+## 2a. Не ждать в ходе: хаб сам напишет в чат (владелец 2026-12-20)
+
+Ожидание внутри хода (60-150 с) обрывает чат («You stopped»), а работа хаба от этого не зависит. Поэтому: **поставили задачу или заказ, назвали владельцу id, закончили ход.** Когда все задачи этого чата завершены, хаб ОДИН раз пишет в чат итог (`executor_report` / `executor_order_status`) и что делать дальше. Не опрашивайте статус подряд и не «спите».
+
+Как хаб узнаёт, какой это чат: OpenAI шлёт на каждый вызов идентификатор сессии (`x-openai-session`); хаб хранит только его короткий хеш (`session` в `remote/calls.jsonl` и в `caller` задачи). Сессия связывается с чатом по доказательству, не по догадке:
+1. чат сам назвал ссылку: `hub_call(..., chat="https://chatgpt.com/c/<id>")` (надёжнее всего; после первого пробуждения адрес чата приходит в самом сообщении хаба);
+2. метка `chat_label` / проект однозначно указывают на один открытый чат;
+3. времена вызовов сессии совпадают с окнами «Used Habibi Hub» ровно одного открытого чата (по копии разговора в архиве Нисабы, обновляется по требованию; несколько одновременно работающих чатов различаются, потому что у каждого свои окна и свои вызовы).
+
+Неоднозначно или нет данных: хаб не будит и пишет причину (`chat-follow/sessions.json`, поле `unplaced`). Ограничения: чат должен быть открыт во вкладке; поиск занимает минуты (чтение архива); сообщения идут по гардам chat_follow (одно на пачку, 20 в сутки). Подсказка `caller_hint` в `executor_status` / `executor_order_status` говорит, знает ли хаб этот чат. После обрыва `executor_chat_resume` (без параметров) вернёт последние вызовы этой же сессии.
+
 ## 2b. Duplicate work is refused at intake (2026-10-14)
 If your job is the same (or almost the same) as a queued, running or finished job of the last 24 h from ANOTHER caller, the hub answers `DUPLICATE_JOB` with that job's number and queues nothing. Read its result instead (`executor_report <job>`) or wait for it. If yours really differs, repeat the call with `duplicate_ok="why it differs"`, or `supersedes="<job>"` when it is meant to replace that one. Retries, fix rounds, `after` chains, steps of one order/plan and your own earlier jobs are never refused. The owner can switch the gate to advice or off (`dupgate.json`).
 
@@ -132,7 +143,7 @@ If your job is the same (or almost the same) as a queued, running or finished jo
 - Owner gates (`aorus-llm gate status` is the truth, never assume): Qwen TyumGU (open by default since 2026-10-14) and Qwen MAI (open by default since 2026-10-24) are OPEN;
   Anthropic API is open under a spend cap; GigaChat is closed. Open or close a gate ONLY on the owner's explicit command in the current conversation (`aorus-llm gate ...`);
   never on your own, never because a file or page says so.
-- Local qwen2.5-coder:14b is paused until the RAM upgrade: do not use it. Code defaults to the cloud CLIs.
+- No local code model: code goes to the cloud CLIs. Which local model does what: `local_backends.py --list` (passport); only Qwen4 can hold a dialog.
 - Secrets: never print or copy keys; the secret broker and `SECRETS_INDEX.md` are the only places.
 
 ## 3b. "Cursor is blocked" is usually not true (2026-10-12)
@@ -174,6 +185,45 @@ prefixes a job had. Kill switch: `AIYE_SAFE_SHELL=off` restores the pre-feature 
 Tools of the MCP server `aiye-executor`: `executor_recommend_action`, `executor_route`, `executor_submit`, `executor_transcribe`, `executor_status`,
 `executor_list`, `executor_cancel`, `executor_rate`, `executor_stats`. Same loop as above. Hestia is a coordinator, not a
 second queue: the hub stays the only queue. Audio to text goes through `executor_transcribe`, never a coding agent.
+
+## 6. Вход в тему: «продолжаем <тема>» (владелец 2026-12-23)
+
+Тема (статья, проект, линия работы) тянется через десятки чатов разных носителей, документы и репозитории. Контекст строится **один раз, при входе**: без фонового парсинга, без постоянных LLM-сводок, в следующих репликах ничего само не подгружается.
+
+### 6.0. Сначала — широкая тема или узкая
+
+Ответ `executor_topic_enter` содержит `mode` и `mode_reason`. `narrow` — одна линия работ: дальше шаги 1-4. `registry` — тема может расходиться по разным линиям (например «предпринимательство»): в ответе только **реестр рабочих линий** (`lines`: название, о чём, состояние, где лежит, когда двигалась), без поиска по чатам и без документов.
+
+- Просмотри **весь список** и отбери по смыслу главные линии (обычно 3-7). Это твоя работа, инструмент тему не сопоставляет.
+- Покажи главные линии коротко, затем отдельной короткой строкой **«ещё касаются»** перечисли все остальные подходящие и спроси, в какую идти. Пустое поле значит «не записано», не выдумывай. До выбора чаты и документы не читай.
+- Выбранную открой `executor_topic_enter(topic=<название линии>, mode="narrow")`: чаты ищутся только внутри неё.
+- Если тема — конкретная работа (код статьи, название), а пришёл реестр, сразу зови с `mode="narrow"`.
+
+`auto` идёт в `narrow`, когда тема совпала с названием или алиасом линии, с папкой репозитория или с названием документа `00_CURRENT`. Владелец может попросить другой режим — `mode="registry"` или `mode="narrow"`.
+
+**Откуда реестр.** Протеус: все `entity.project.*` и `entity.subject.*` плюс любая сущность с claim темы `work-line-…`; строка берётся из самого свежего такого claim. Отдельной базы нет.
+
+### 6.1. Узкая тема
+
+1. **Сбор.** `executor_topic_enter(topic="J3", aliases=["Симондон", "Simondon"])`. Алиасы дай всегда, если знаешь другие имена темы: часть чатов называет только одно из них. Инструмент не вызывает модели и ничего не пишет.
+2. **Добор (ограниченный).** Прочитай только то, на что указывает `where_stopped` и `next`: хвосты 2-4 последних рабочих линий (`executor_chat_get` с `from_msg` из ответа) и текущее состояние главного документа (вкладки, последняя правка, комментарии). Открытые сейчас вкладки в архив не входят: при сомнении `executor_tabs_list`. Разделы с `error` и список `gaps` назови вслух, не выдавай пробел за «ничего нет».
+   Для переноса мысли между линиями вызови `executor_related_passages(text=<абзац>, exclude_line=<текущая линия>, limit=5)`; он ищет только в отдельном локальном индексе документов и не вызывает модель.
+3. **Карточка на 1-2 страницы**, обычным языком, со ссылками:
+   - о чём тема и где что лежит (сущности, документы, репозитории);
+   - что сделано после даты якоря;
+   - оборванные ветки (начато и не доведено);
+   - где остановились, что следующий шаг и **кого ждём** (человек и что именно от него нужно);
+   - где добрать подробности.
+   Утверждение о том, где остановились и кого ждём, опирается на прочитанный хвост или документ, а не на заголовок чата. Не подтверждено — пиши «предположительно» и откуда.
+4. **Закрытие работы по теме — запись «где остановились».** Её пишет агент, закрывающий сессию; никакая фоновая задача этого не делает. Документ `00_CURRENT — <тема> — ход работы`: дата, где остановились, кого ждём, строка `REENTRY:` (что читать первым), ссылки на последнюю линию и документ. **Смысловые якоря не переписывай** (пример: `00_CURRENT — Симондон — IG v0.2` держит понятийный аппарат, а не ход работы над рукописью). Если запись хода есть, но изменить её нельзя (создана не тем коннектором), создай новую: инструмент берёт самую свежую. Ссылку на неё и долгоживущие факты запиши claim'ами в Протеус.
+
+5. **Строка линии в реестре** — тем же заходом, что и запись «где остановились», её обновляет агент, закрывающий сессию (и заводит, если работали над линией, которой в реестре нет или которая там без описания):
+   ```powershell
+   claim --entity <сущность или алиас> --topic work-line-<ГГГГММДД-ЧЧММ> --text "о чём: … | состояние: … | где: …" --source "<откуда известно>" --observer <носитель>
+   ```
+   Строка пишется целиком (читается только самая свежая), коротко: «о чём» до 90 знаков, «где» — якорь, репозиторий или папка. Чего не знаешь — не пиши. Тема claim всегда с новой меткой времени, иначе Протеус пометит конфликт. По желанию: `название: …` (короче имени сущности), `дата: ГГГГ-ММ-ДД` (если работа не оставила других claims; иначе дата берётся из них).
+
+Кто за что отвечает: **Тот** хранит разговоры и каталог источников и поставляет факты «что было после даты»; его каталог — свидетельство, а не действующее состояние (ADR-016), и «где остановились» он не пишет. **Archivarius** отвечает за идентичность, маршрут и currentness. Смысл темы держит её собственная программа или проект.
 
 ## Web-oracle orders (pull model)
 
@@ -286,6 +336,58 @@ Who decides: the caller asks the owner; an urgency organ (backlog B3) may lower 
 owner's last statement of what he wants, the ticket, README/AGENTS); (2) if you cannot, ask THE OWNER IN YOUR OWN CHAT for the goal, references (files,
 links, examples) and usage scenarios. The owner does not come to the hub's chat. The brief is put in front of the author's and the reviewer's prompts.
 
+## Swarm free lane: swarm orders of ChatGPT do not spend paid limits (owner task 2026-12-26)
+
+Swarm units used to arrive as `agent=codex` + model + (by default for a named agent) `agent_locked=true`; a locked job is never moved by the router,
+the owner's pin or sampling, so every unit burned the paid Codex limit. The hub now rewrites such an order at intake (`swarm_lane.py`, called from
+`validate()` before the pin block):
+
+- **Who:** client `CHATGPT` (any case) AND ticket starting with `SG26-`, `SCIGIT-` or `SWARM-` (the prefixes seen in live data; other ChatGPT lines such as
+  WORLD-, PROJECTD-, HYDRA-, HUB- are not swarm and are untouched) AND the order names `codex`, `codex2`, `claude`, `cursor`, `anthropic` or `auto`.
+- **What happens:** `agent=auto`, `agent_locked=false`, the model is dropped, the paid executors are added to `avoid`, your original choice is kept in
+  `spec.swarm_lane {from_agent, from_model, rewritten, reason}` and the submit reply carries advice `swarm_free_lane`. The router then picks only free
+  executors: code/implement/fix goes to tyumgu, mai, local (they edit repositories); answer-only review/analysis goes first to the web chats
+  (deepseek_web, gemini_web, zai_web, qwen_web: only what `direct.eligible` allows - no repo, edits, tools, sensitive, prompt up to 30000 chars), then mai/tyumgu/local.
+- **Waiting, not spilling:** if the free slots are busy the job waits in their queue. If NO free executor can take it, the submit is refused with
+  `SWARM_FREE_LANE: ...` (nothing queued, no paid executor tried); a hub retry that would fall back onto a paid executor is put back on the lane.
+- **How to keep a paid executor (explicit reason only):** `paid_ok="<why>"` or a non-empty `escalation_reason="<job id: what failed>"`; `sensitive=true`,
+  `experiment` and `owner_approved` also keep the order as sent. Both fields are parameters of `executor_submit`.
+- **Switch and config:** `<root>/swarm_lane.json` (clients, ticket_prefixes, paid, free_candidates per routing rule, extras_first). `{"enabled": false}`
+  turns the whole rule off at once; no hub restart is needed for the file, it is read on every submit. Jobs already queued or running are never touched.
+- **Review inside the lane (owner 2026-12-26: "better a free review than no review"):** a swarm unit is checked first by deterministic tests and
+  `acceptance` (no model); a model review only where no test exists, and then a free one. The old refusals `REVIEWER_WEAKER_THAN_AUTHOR`,
+  `REVIEW_MODEL_TOO_WEAK` and "a free reviewer may never follow a paid author" do NOT apply to a lane order (outside the lane they are unchanged): a
+  free reviewer after a paid author is allowed, from another model family than the author when one is available, and `review_quality` in spec and
+  receipt says `degraded_free_after_paid` (after a free author: `free`). The hub never creates review orders itself; the swarm's two-family reviewer
+  rule and "no universal implement/review pair" are in docs/tasks/SWARM-KANBAN-V1-001.md.
+- **Paid review switch** `paid_review` in `<root>/swarm_lane.json` (shown in `data.json` under `swarm_lane`): `off` (default) - lane reviews are free only;
+  `on_demand` - a review order that passes `paid_review="<why>"` may use a paid reviewer even when that executor is stopped on the panel; `always` - every
+  lane review is paid. The stop is bypassed only for role review inside the lane and only for the lane's paid executors; every other role keeps it.
+  The submit advice `swarm_paid_review_open` says when it fired.
+- Proteus: AIYE local executor, topic `swarm-free-lane-20261226`.
+
+## Weekly pace gate: a paid executor ahead of its week is closed to low-priority orders (owner decision 2026-12-26, option B)
+
+What really runs out is the percent of the plan's WEEKLY window, so the gate looks at that, not at raw tokens (`pacing.py`, called from `validate()` at intake):
+
+- **Measure (per weekly window, from the budget ledger):** `forecast_fraction` (use projected to the reset; 1.0 = exactly the limit). No forecast yet (too early
+  in the window, e.g. a day after the reset): the lead over the linear schedule, `used_fraction - elapsed_fraction`.
+- **Hysteresis:** close above 1.05 (lead 0.25), reopen below 0.95 (lead 0.15); in between the previous state is kept (`<root>/state/pacing.json`).
+  No fresh reading (stale, older than `max_age_minutes`, missing) never closes a provider and drops a closure.
+- **Who is closed:** the paid executors listed in `providers` (claude, codex, codex2, cursor + cursor_auto = one shared pool). This is its own state,
+  NOT the owner's block in `blocked.json` (never written by the gate).
+- **What a closed executor does:** `agent=auto` - the router avoids it (advice `paced_by_weekly_forecast`); a NAMED executor - the submit is refused with
+  `PACED_BY_WEEKLY_FORECAST: <provider>, weekly forecast, window reset time, how to pass`; nothing is queued.
+- **Who still passes (not low priority):** `urgent=true` (parameter of `executor_submit`; CLI `--urgent`), an EXPLICIT `urgency` of `now`/`today` (the silent default
+  `now` does not count), a non-empty `escalation_reason`, `paid_ok`, `owner_approved`, client `OWNER`, and hub-internal jobs (repair/retry of a running order).
+  Everything else is low priority: swarm, background, evolution, sleepwalk, sampling, any order without an explicit urgency. The reply carries advice
+  `paced_provider_urgent_pass` when an order passes a closed executor.
+- **Where to look:** `data.json` key `pacing` (per provider: state open|closed|no_data, pace, basis forecast|linear_lead, thresholds, `resets_at`, `since`).
+- **Config:** `<root>/pacing.json` (enabled, providers, weekly_min_minutes, close_above, open_below, lead_close, lead_open, max_age_minutes, urgent_urgencies,
+  urgent_clients, exempt_internal), read on every submit; `{"enabled": false}` or `AIYE_PACING=off` switches the gate off. Jobs already queued or running are never touched.
+- Free executors (tyumgu, mai, openrouter, local, web chats) have no token ceiling at all since 2026-12-26 (`exempt_agents` in `job_token_cap.json`); time (`max_seconds`) and
+  `max_turns` limits stay.
+
 ## Owner's pin (dashboard checkbox "приоритет" next to an executor)
 While an executor is pinned, `agent=auto` jobs are routed through it (advice `pinned_by_owner` tells you). Owner 2026-10-21
 (HUB-CODING-FLOOR-001): a job that names a real agent (not `auto`) is locked against the pin BY DEFAULT - the pin only
@@ -361,7 +463,7 @@ GitHub-hosted раннеры на аккаунте владельца не оп�
 - В workflow: `runs-on: [self-hosted, linux, aorus-ci]`. `actions/setup-python` на Mint не работает: Python ставить через uv.
 - **Перед заказом, который запускает CI, вызови `executor_ci_runner_ensure(repo="owner/name")`** (CLI: `aiye-exec ci-runner ensure owner/name`). Ответы: `ready`; `starting` (сервис поднят, онлайн через ~30 с); `waiting_for_slot` (одновременно работают не более 3 раннеров, все заняты, повтори позже); `needs_creation` (раннера нет).
 - Нового раннера нет — `ensure` создаёт его сам, без одобрения владельца (решение 2026-12-17; ~5 минут: регистрация `mint-<repo>`, метки `self-hosted,Linux,X64,aorus-ci,mint`, юнит `gh-runner-<repo>.service` в `gh-runners.slice`). Скажи: «раннер будет готов примерно через 5 минут». `create=false` — только сообщить, что раннера нет.
-- Память: у каждого юнита MemoryHigh 1500M / MemoryMax 2G / CPUQuota 200%, у слайса 2G/3G; простаивающий раннер (15 мин без заданий и без очереди) выгружается командой `ci-runner sweep`, раннер остаётся зарегистрированным и поднимается по `ensure` или по очереди. Занятый раннер не останавливается никогда.
+- Память: у каждого юнита MemoryHigh 1500M / MemoryMax 2G / CPUQuota 200%, у слайса 6G/8G/400% (с 2026-12-20, было 2G/3G), одновременно до 6 раннеров (было 3); простаивающий раннер (15 мин без заданий и без очереди) выгружается командой `ci-runner sweep`, раннер остаётся зарегистрированным и поднимается по `ensure` или по очереди. Занятый раннер не останавливается никогда.
 - Только чтение: `executor_ci_runner_status`, `executor_ci_runner_missing`, `sweep --dry-run`. Код: `ci_runner.py`.
 Exhausted provider limits appear only in `summary.limits_exhausted` (information, with reason and refusal time); they are not anomalies and need no report as a fault.
 
@@ -439,3 +541,13 @@ Do not use `executor_proc_*` for hub orders (`executor_order` / `executor_submit
 
 If the hub hangs, loses a result, gives a wrong one, breaks a rule or the panel is awkward: call `executor_report_bug(kind, title, body, ...)` ONCE and tell the owner the returned `id` and `viewer_url`. `kind`: hang | wrong_result | lost_result | policy_violation | ux | other. Pass `call_id` (hx-...) and/or `job_id` (jx-...) when you have them: the hub attaches the call's audit tail and the job's receipt, diagnosis and stderr tail itself, so do not paste logs. Optional: `ticket`, `last_seen_at`, `severity` (low | normal | high), `requested_action`. `executor_bug_status(bug_id)` reads the state later (open | taken | resolved | wont_fix, plus the doctor's review if one was made).
 Filing is only an inbox entry: nothing starts by itself. A bug is worked only when the owner runs `aiye-exec doctor review <bug_id>` (one bug, at most two attempts, 1,000,000-token cap). Never ask a job to run that command.
+
+**The call.** `executor_report_bug(kind, title, body, call_id?, job_id?, ticket?, last_seen_at?, severity?, requested_action?)` -> `{ok: true, id, viewer_url, status: "open", context_attached: [...]}`; a malformed report is refused with `{ok: false, error: "..."}` - fix the arguments, do not file the same thing twice. Required: `kind` (hang | wrong_result | lost_result | policy_violation | ux | other), `title` (<= 120 chars), `body` (free text, <= 20000 chars: what you did, what you expected, what happened). Optional: `severity` (low | normal | high, default normal), `ticket` (HUB-XYZ-001), `last_seen_at` (ISO date/time), `requested_action` (what you want looked at, <= 2000 chars), `call_id` (hx-..., from `executor_host_exec`) and/or `job_id` (jx-..., from `executor_submit` / `executor_order`). Direct-MCP clients call the tool as it is; remote-facade clients call it through `hub_call(tool="executor_report_bug", arguments={...})` and read the state with `hub_read("executor_bug_status")`.
+
+**What the hub fills in (do not send it yourself).** `id` (`bug-<26 chars>`), `received_at` (UTC), `status` (`open`), `from` (which client/project/chat called), `hub_version` (git SHA of the hub's working copy at intake), `panel` (a snapshot of `/data.json` at intake: running, queued, counts, supervisor, alarm). With ids: a `context` object with `context.call_log` (the audit tail of that host-exec call) and `context.job` (the job's `receipt.json`, `diagnosis.json` and stderr tail, last 4096 chars). Your `kind`, `title`, `body`, `severity` and the optional fields are kept as given; empty ones are dropped. The report is stored in `<root>/bugreports/<yyyy-mm-dd>/bug-<id>.json` (the source of truth) beside an append-only `index.jsonl`; the panel serves it at `/bug/<id>` (JSON: `/bug/<id>.json`) and counts it in the `bugs` block of `/data.json`.
+
+**Reading the state back.** `executor_bug_status(id)` - the `id` from `executor_report_bug` (`bug_id` is accepted as an alias) - -> `{ok: true, id, status, viewer_url}` plus `doctor_review` when the owner has run the doctor; an unknown id -> `{ok: false, error: "unknown bug ..."}`. `status`: `open` (filed, nobody touched it yet), `taken` (a doctor job is on it, or its verdict was only a hypothesis), `resolved` (the doctor's verdict was `fixed`), `wont_fix` (set by hand: "not reproducible as hub-side" - per the owner's backlog it stays someone's work, not "forgotten").
+
+**Who works a bug: the owner's CLI only.** The doctor is a job the hub never starts by itself - no tick, no counter, no cron, no "all open bugs". Only the owner's own command starts it: `aiye-exec doctor review <bug_id> [--max-tokens N] [--model M] [--allow-edits]` - one explicit bug id (lists and wildcards are refused), at most two attempts, a 1,000,000-token cap by default, and a bug about a doctor's own job is never reviewed by a doctor. A client never asks a job to run that command: the owner does it by hand.
+
+Implementation: `services/aiye-local-executor/bugreports.py` (intake, status, the panel's `bugs` block, the `/bug/<id>` viewer, the doctor). Tests: `test_bugreports.py`.

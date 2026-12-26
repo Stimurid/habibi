@@ -34,7 +34,10 @@ DEFAULT_OFFERS: dict[str, Any] = {
     "projects": {},            # PREFIX -> {"offers": "ask|allow|never", "repo": "C:\\projects\\x" (optional hint), "note": ""}
 }
 DATED = re.compile(r"[-_]\d{8}(?:[-_].*)?$")
-JOB_WORKSPACE = re.compile(r"[\\/]jobs[\\/][^\\/]+[\\/]", re.I)
+# Only the job's own WORKSPACE is a job location (`jobs/<jid>/workspace`). The hub keeps its per-run temp root beside
+# the job log (`...\jobs\<jid>\test-tmp-*`) and puts worktrees in `worktrees/`, so a pattern that matched ANY folder
+# under `jobs\` dropped real repositories from the map - the temp path of the hub's own test run included.
+JOB_WORKSPACE = re.compile(r"[\\/]jobs[\\/][^\\/]+[\\/]workspace([\\/]|$)", re.I)
 TEMP = re.compile(r"[\\/]_hub_temp_[^\\/]*", re.I)
 BACKLOG_DIRS = ("", "docs", "docs/plans", "plans", "ops", "backlogs")
 BACKLOG_NAME = re.compile(r"backlog.*\.md$", re.I)          # BACKLOG.md, PROJECTG_OPEN_BACKLOG.md, PALLADA_BOARD_BACKLOG_CURRENT.md

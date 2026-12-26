@@ -65,7 +65,7 @@ class TestBaseURL:
         assert check_base_url("http://10.0.0.42:9000").allowed
 
     def test_tyumgu_refused_without_an_open_or_default(self):
-        d = check_base_url("http://195.19.195.23:8088/v1")
+        d = check_base_url("http://192.0.2.50:8088/v1")
         assert not d.allowed
         assert "owner-gated" in d.reason
 
@@ -97,7 +97,7 @@ class TestBaseURL:
 
     def test_tyumgu_allowed_only_while_gate_open(self, isolated_gates):
         isolated_gates.open_gate("tyumgu", 1, "test", "pytest")
-        d = check_base_url("http://195.19.195.23:8088/v1")
+        d = check_base_url("http://192.0.2.50:8088/v1")
         assert d.allowed and not d.is_subscription
         assert "owner-gate open: tyumgu" in d.reason
 
@@ -156,24 +156,24 @@ class TestTierEnforcement:
     def test_t5_refuses_non_local_target(self, isolated_gates):
         from aorus_llm.core import enforce_tier
         isolated_gates.open_gate("tyumgu", 1, "test", "pytest")
-        remote = check("openai/qwen3.8-27b-w4a16-awq", "http://195.19.195.23:8088/v1", "secret://llm/tyumgu/queue-token")
+        remote = check("openai/qwen3.8-27b-w4a16-awq", "http://192.0.2.50:8088/v1", "secret://llm/tyumgu/queue-token")
         with pytest.raises(PolicyViolation, match="force_local"):
             enforce_tier("T5", remote)
 
     def test_t5_allows_local_and_other_tiers_allow_remote(self, isolated_gates):
         from aorus_llm.core import enforce_tier
         isolated_gates.open_gate("ollama", 1, "test", "pytest")      # local Ollama is owner-gated (closed by default) since 2026-10-13
-        local = check("ollama_chat/qwen3.5:9b", "http://127.0.0.1:11434", None)
+        local = check("ollama_chat/some-local-model", "http://127.0.0.1:11434", None)
         enforce_tier("T5", local)
         isolated_gates.open_gate("tyumgu", 1, "test", "pytest")
-        remote = check("openai/qwen3.8-27b-w4a16-awq", "http://195.19.195.23:8088/v1", "secret://llm/tyumgu/queue-token")
+        remote = check("openai/qwen3.8-27b-w4a16-awq", "http://192.0.2.50:8088/v1", "secret://llm/tyumgu/queue-token")
         enforce_tier("T3", remote)
         enforce_tier(None, remote)
 
     def test_t4_is_never_executed_automatically(self, isolated_gates):
         from aorus_llm.core import enforce_tier
         isolated_gates.open_gate("ollama", 1, "test", "pytest")      # local Ollama is owner-gated (closed by default) since 2026-10-13
-        local = check("ollama_chat/qwen3.5:9b", "http://127.0.0.1:11434", None)
+        local = check("ollama_chat/some-local-model", "http://127.0.0.1:11434", None)
         with pytest.raises(PolicyViolation, match="operator-dispatched"):
             enforce_tier("T4", local)
 
@@ -181,23 +181,23 @@ class TestTierEnforcement:
 class TestFullCheck:
     def test_ollama_local(self, isolated_gates):
         isolated_gates.open_gate("ollama", 1, "test", "pytest")      # local Ollama is owner-gated (closed by default) since 2026-10-13
-        d = check("ollama/qwen3.5:9b", "http://127.0.0.1:11434", "ollama")
+        d = check("ollama/some-local-model", "http://127.0.0.1:11434", "ollama")
         assert d.allowed
 
     def test_openclaw_gateway(self):
-        d = check("openai/qwen3.5:9b", "http://127.0.0.1:18789/v1", "local-noauth")
+        d = check("openai/some-local-model", "http://127.0.0.1:18789/v1", "local-noauth")
         assert d.allowed
 
     def test_tyumgu_refused_while_gate_closed(self):
         with pytest.raises(PolicyViolation, match="owner-gated"):
-            check("openai/qwen3.8-27b-w4a16-awq", "http://195.19.195.23:8088/v1",
+            check("openai/qwen3.8-27b-w4a16-awq", "http://192.0.2.50:8088/v1",
                   "secret://llm/tyumgu/queue-token")
 
     def test_tyumgu_with_secret_uri_when_open(self, isolated_gates):
         isolated_gates.open_gate("tyumgu", 1, "test", "pytest")
         d = check(
             "openai/qwen3.8-27b-w4a16-awq",
-            "http://195.19.195.23:8088/v1",
+            "http://192.0.2.50:8088/v1",
             "secret://llm/tyumgu/queue-token",
         )
         assert d.allowed
@@ -224,7 +224,7 @@ class TestFullCheck:
 
     def test_plaintext_token_refused(self):
         with pytest.raises(PolicyViolation, match="secret://"):
-            check("ollama/qwen3.5:9b", "http://127.0.0.1:11434", "sk-abc123xyz")
+            check("ollama/some-local-model", "http://127.0.0.1:11434", "sk-abc123xyz")
 
     def test_paid_model_on_local_url_refused(self, isolated_gates):
         """Someone tries to pass model='anthropic/claude-sonnet-4' via local proxy.
@@ -237,6 +237,6 @@ class TestFullCheck:
         with pytest.raises(PolicyViolation, match="paid-API native model"):
             check(
                 "anthropic/claude-sonnet-4",
-                "http://195.19.195.23:8088/v1",
+                "http://192.0.2.50:8088/v1",
                 "secret://TYUMGU_QUEUE_TOKEN",
             )

@@ -415,14 +415,16 @@ class ModelGuardTests(unittest.TestCase):
         self.assertEqual(audit["max_seconds"], 600)                      # audits keep what the caller asked
         self.assertEqual(ex.LOCAL_CODE_FLOOR_SECONDS, 3600)
 
-    def test_the_local_default_limit_yields_to_an_explicit_one_and_other_agents_keep_900(self):
+    def test_the_local_default_limit_yields_to_an_explicit_one_and_other_agents_get_an_hour(self):
+        """Owner 2026-12-22 (audit H4/K13): the default wall-clock limit was 900 s and cut long jobs without his command."""
         base = {"mode": "audit", "kind": "reasoning", "role": "analyze", "prompt": "Summarise HUB-42"}
         explicit = ex.validate({**base, "agent": "local", "model": "local/qwen4-35b-a3b", "max_seconds": 600}, self.root)
         self.assertEqual(explicit["max_seconds"], 600)
         unset = ex.validate({**base, "agent": "local", "model": "local/qwen4-35b-a3b", "max_seconds": None}, self.root)
         self.assertEqual(unset["max_seconds"], 3600)
         other = ex.validate({**base, "agent": "codex", "max_seconds": None}, self.root)
-        self.assertEqual(other["max_seconds"], 900)
+        self.assertEqual(other["max_seconds"], 3600)
+        self.assertEqual(ex.DEFAULT_MAX_SECONDS, 3600)
 
     def test_intake_model_constraints_precede_review_quality_guard(self):
         review = {"mode": "audit", "prompt": "Review HUB-42"}  # inferred review role

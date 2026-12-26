@@ -52,6 +52,31 @@ class CaseCacheTests(unittest.TestCase):
             return real(path)
         return calls, mock.patch.object(ev, "read", side_effect=spy)
 
+    def test_unchanged_folder_is_not_listed_again_and_a_write_is_seen(self):
+        # owner 2026-12-26: while the cases folder's mtime stays put there is no scandir + stat of every file
+        for i in range(5):
+            self.make(i)
+        ev._DIR_SIG.clear()
+        old = os.stat(self.root / "evolution" / "cases").st_mtime_ns
+        os.utime(self.root / "evolution" / "cases", ns=(old - 10**9, old - 10**9))   # not "racy": settled for a second
+        ev._DIR_SIG.clear()
+        self.assertEqual(len(ev.all_cases(self.root)), 5)
+        with mock.patch.object(ev.os, "scandir", side_effect=AssertionError("listed again")):
+            self.assertEqual(len(ev.all_cases(self.root)), 5)
+            ev.DIR_TRUST_SECONDS, saved = 0.0, ev.DIR_TRUST_SECONDS
+            try:
+                with self.assertRaises(AssertionError):                   # a full look is still made after the trust time
+                    ev.all_cases(self.root)
+            finally:
+                ev.DIR_TRUST_SECONDS = saved
+        self.make(9)                                                       # a new case changes the folder: seen at once
+        self.assertEqual(len(ev.all_cases(self.root)), 6)
+        cid = "ev-" + f"{3:020x}"
+        changed = ev.read(ev.case_path(self.root, cid))
+        changed["phase"] = "TRIAGED"
+        ev.write(ev.case_path(self.root, cid), changed)                     # a rewrite (os.replace) is seen too
+        self.assertIn("TRIAGED", [c["phase"] for c in ev.all_cases(self.root)])
+
     def test_unchanged_files_are_not_read_again(self):
         for i in range(5):
             self.make(i)

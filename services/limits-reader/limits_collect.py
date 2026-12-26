@@ -239,6 +239,10 @@ def collect_cycles(ledger: Path | None = None) -> dict:
         pass
     mai = token_totals.direct_tokens_by_agent(path).get("mai", 0)
     out = {"tyumgu": int(totals.get("tyumgu", 0)), "qwen_mai": int(mai), "ollama": int(token_totals.local_tokens(root))}
+    for gp in ("gemini", "gemini_2", "gemini_web", "agy"):   # Google providers without a published limit: same 100M cycle bar, counted from the hub ledger (all time)
+        out[gp] = sum(int(e.get("tokens") or 0) for e in budget.events(gp, datetime(2020, 1, 1, tzinfo=timezone.utc)) if e.get("type") == "usage")
+    for gp in ("deepseek_web", "qwen_web", "zai_web"):   # web chats without a published limit: same 100M cycle bar, counted from the hub ledger (all time)
+        out[gp] = sum(int(e.get("tokens") or 0) for e in budget.events(gp, datetime(2020, 1, 1, tzinfo=timezone.utc)) if e.get("type") == "usage")
     path = budget.BUDGET_DIR / "cycle_tokens.json"
     prev = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     for k, v in out.items():

@@ -117,8 +117,12 @@ def unbound_jobs(root: Path, followed: set[str], now: float, max_age_s: float = 
         except (OSError, ValueError):
             continue
         caller = spec.get("caller") if isinstance(spec.get("caller"), dict) else {}
-        if caller.get("chat") or not (str(spec.get("client") or "").upper().startswith("CHATGPT") or spec.get("order_source") == "chatgpt_facade") or spec.get("depth"):
+        # an order (executor_order_submit) says client=ORDER / order_source=order, or any name the chat gave itself: the channel tells where it came from
+        from_chat = (caller.get("channel") == "chatgpt" or str(spec.get("client") or "").upper().startswith("CHATGPT")
+                     or spec.get("order_source") == "chatgpt_facade")
+        if caller.get("chat") or not from_chat or spec.get("depth"):
             continue
         pre = project_map.prefix_of(spec.get("ticket")) or str(caller.get("project") or "").upper()
-        out.append({"job": e.name, "prefix": pre, "label": caller.get("label") or "", "created_at": spec.get("created_at")})
+        out.append({"job": e.name, "prefix": pre, "label": caller.get("label") or "", "created_at": spec.get("created_at"),
+                    "session": caller.get("session") or "", "order_id": spec.get("order_id") or ""})
     return out

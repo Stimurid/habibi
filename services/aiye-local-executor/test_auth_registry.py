@@ -1,4 +1,4 @@
-import test_support  # noqa: F401
+import test_support  # noqa: F401  hermetic AIYE_* env; must stay the first import
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone

@@ -13,6 +13,7 @@ import contextlib
 import hashlib
 import json
 import os
+import pickle
 import re
 import subprocess
 import threading
@@ -29,6 +30,9 @@ TERMINAL = {"SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT", "INTERRUPTED"}
 STOP = {"SATURATED", "BLOCKED", "NEEDS_OWNER"}
 SHA = re.compile(r"[0-9a-f]{40,64}\Z")
 _lock = threading.RLock()
+# Plan and repair-state files already parsed: {root: {path: (mtime_ns, size, value)}}. tick() runs twice a second in the supervisor's main
+# loop and used to parse every plan each time (2026-12-24). Values are shared: read-only, copy before changing.
+_PARSED: dict[str, dict[str, tuple[int, int, dict[str, Any]]]] = {}
 
 
 def enabled() -> bool:
@@ -44,6 +48,29 @@ def _read(path: Path) -> dict[str, Any]:
     except FileNotFoundError:
         pass
     return {}
+
+
+def _read_cached(path: Path, known: dict[str, tuple], fresh: dict[str, tuple]) -> dict[str, Any]:
+    """_read, but parsed again only when mtime or size changed. Same exceptions; a failed read is not remembered."""
+    key = str(path)
+    try:
+        st = os.stat(key)                  # before the read: a write in between shows up on the next pass
+    except FileNotFoundError:
+        return {}
+    hit = known.get(key)
+    if hit is None or hit[:2] != (st.st_mtime_ns, st.st_size):
+        hit = (st.st_mtime_ns, st.st_size, _read(path))
+    fresh[key] = hit
+    return hit[2]
+
+
+def _settled(plan: dict[str, Any], state: dict[str, Any]) -> bool:
+    """Every started move already has a final repair verdict: a pass over this plan would change nothing."""
+    if state.get("schema") != SCHEMA:
+        return False
+    jobs, items = plan.get("jobs", {}), state.get("moves") or {}
+    return all((items.get(move["id"]) or {}).get("verdict") in STOP | {"PASS"}
+               for move in plan.get("moves") or [] if jobs.get(move["id"]))
 
 
 def _save(path: Path, value: dict[str, Any]) -> None:
@@ -652,9 +679,10 @@ def tick(root: Path, submit: Callable[[Path, dict], str], read: Callable[[Path],
     if not enabled():
         return []
     result = []
+    known, fresh = _PARSED.get(str(root), {}), {}
     for path in sorted((root / "plans").glob("pl-*.json")):
         try:
-            plan = _read(path)
+            plan = _read_cached(path, known, fresh)
         except Exception as exc:
             pid = path.stem
             blocked_path = root / "state" / "plan_loops" / (pid + ".blocked.json")
@@ -664,6 +692,12 @@ def tick(root: Path, submit: Callable[[Path, dict], str], read: Callable[[Path],
         if plan.get("state") != "ACCEPTED" or not plan.get("repo"):
             continue
         pid = plan.get("plan_id") or path.stem
+        try:
+            if _settled(plan, _read_cached(root / "state" / "plan_loops" / (pid + ".json"), known, fresh)):
+                continue
+        except (ValueError, OSError):
+            pass                           # a corrupt state is reported below, under the lock
+        plan = pickle.loads(pickle.dumps(plan))
         with _plan_lock(root, pid):
             state_path = root / "state" / "plan_loops" / (pid + ".json")
             blocked_path = root / "state" / "plan_loops" / (pid + ".blocked.json")
@@ -741,4 +775,5 @@ def tick(root: Path, submit: Callable[[Path, dict], str], read: Callable[[Path],
                     _stop(root, state, mid, "SATURATED" if "budget exhausted" in str(exc) else
                           "NEEDS_OWNER" if "independent reviewer unavailable" in str(exc) else "BLOCKED", read, write)
                     _save(state_path, state)
+    _PARSED[str(root)] = fresh             # deleted plans drop out
     return result

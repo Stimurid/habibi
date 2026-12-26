@@ -18,8 +18,14 @@ receipt says so instead of pretending a token limit held.
 
 Config `job_token_cap.json` in the hub root (all keys optional):
     {"enabled": true, "max_tokens": 1500000, "stall_tokens": 400000, "by_role": {}, "check_every_s": 30,
-     "order_hold_tokens": 1000000}
+     "order_hold_tokens": 1000000, "order_hold_mode": "warn", "exempt_agents": ["tyumgu", "mai", ...]}
+`exempt_agents` (owner 2026-12-26): free executors (the exempt list of daily_paid_token_cap.json + local + web chats) get no
+ceiling, no stall rule and no order hold; time (`max_seconds`) and `max_turns` limits stay. A spec's own `max_job_tokens` is
+also ignored for them.
 A spec may carry its own `max_job_tokens`. Kill switch: AIYE_JOB_TOKEN_CAP=off.
+
+`order_hold_mode` belongs to order_hold.py, not to the stall/ceiling rules below: "warn" (the default since owner
+2026-12-22) only shows a HUMAN panel line, "hold" is the owner's explicit choice to pause the whole order.
 """
 from __future__ import annotations
 
@@ -36,7 +42,13 @@ import job_attribution
 
 REQUEST = "token-cap.request"
 DEFAULTS: dict[str, Any] = {"enabled": False, "max_tokens": None, "stall_tokens": None, "by_role": {}, "check_every_s": 30,
-                            "stall_exempt_modes": ["audit"], "stall_exempt_roles": ["review", "analyze", "plan", "classify"]}
+                            "stall_exempt_modes": ["audit"], "stall_exempt_roles": ["review", "analyze", "plan", "classify"],
+                            "order_hold_mode": "warn",   # order_hold.py: warn (panel line only) or hold (the order waits)
+                            # owner 2026-12-26: free executors are never token-capped (no ceiling, no stall, no order hold).
+                            # Matched on the order's LOGICAL agent (spec["agent"]), not on the binary: tyumgu/mai run through the
+                            # opencode wrapper but are not paid opencode (MiniMax).
+                            "exempt_agents": ["tyumgu", "mai", "openrouter", "local", "gemini_web", "deepseek_web",
+                                              "qwen_web", "zai_web"]}
 METERED_AGENTS = job_attribution._OPENCODE_AGENTS
 
 
@@ -48,7 +60,15 @@ def config(root: Path) -> dict[str, Any]:
     return {**DEFAULTS, **(cfg if isinstance(cfg, dict) else {})}
 
 
+def exempt(cfg: dict[str, Any], spec: dict[str, Any]) -> bool:
+    """True when the order's logical agent is a free executor listed in `exempt_agents` (read from the config on every start)."""
+    agent = str(spec.get("agent") or "").strip().lower()
+    return bool(agent) and agent in {str(a).strip().lower() for a in (cfg.get("exempt_agents") or ())}
+
+
 def ceiling(cfg: dict[str, Any], spec: dict[str, Any]) -> int | None:
+    if exempt(cfg, spec):
+        return None
     if spec.get("max_job_tokens"):
         return int(spec["max_job_tokens"])
     if os.environ.get("AIYE_JOB_TOKEN_CAP", "on").lower() == "off" or not cfg.get("enabled"):
@@ -61,6 +81,8 @@ def ceiling(cfg: dict[str, Any], spec: dict[str, Any]) -> int | None:
 def stall_limit(cfg: dict[str, Any], spec: dict[str, Any]) -> int | None:
     """Tokens a writing job may spend without touching its worktree; None where the rule does not apply."""
     if os.environ.get("AIYE_JOB_TOKEN_CAP", "on").lower() == "off" or not cfg.get("enabled") or not cfg.get("stall_tokens"):
+        return None
+    if exempt(cfg, spec):
         return None
     if str(spec.get("mode") or "") in set(cfg.get("stall_exempt_modes") or ()):
         return None

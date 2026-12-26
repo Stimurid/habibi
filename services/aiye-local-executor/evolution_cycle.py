@@ -262,6 +262,14 @@ _CASE_CACHE: dict[str, dict[str, tuple[int, int, dict[str, Any] | None, bytes | 
 _CASE_CACHE_LOCK = threading.Lock()      # innermost lock: nothing else is acquired while holding it
 
 
+# Directory signature (owner 2026-12-26, audit 2 group 1): every case is written by write() = os.replace, and a replace, a new case or a removal changes
+# the folder's mtime, so while that mtime stays put the listing (scandir + one stat per file, ~1900 files twice a minute) is not repeated. Not trusted when
+# the folder was touched within RACY_NS (a second write in the same clock tick) and not for longer than DIR_TRUST_SECONDS.
+RACY_NS = 300_000_000
+DIR_TRUST_SECONDS = 300.0
+_DIR_SIG: dict[str, tuple[int, float, list]] = {}     # key -> (dir mtime_ns, monotonic when listed, result)
+
+
 def _cache_key(folder: Path) -> str:
     return os.path.normcase(os.path.abspath(folder))
 
@@ -269,6 +277,16 @@ def _cache_key(folder: Path) -> str:
 def _cached_cases(root: Path) -> list[tuple[dict[str, Any], bytes]]:
     """(shared parsed case, pickled copy source) for every schema-valid case, in file-name order."""
     folder = Path(root) / "evolution" / "cases"
+    key0 = _cache_key(folder)
+    try:
+        dir_ns = os.stat(folder).st_mtime_ns
+    except OSError:
+        return []
+    with _CASE_CACHE_LOCK:
+        quick = _DIR_SIG.get(key0)
+    if (quick and quick[0] == dir_ns and time.monotonic() - quick[1] < DIR_TRUST_SECONDS
+            and time.time_ns() - dir_ns > RACY_NS):
+        return list(quick[2])
     try:
         entries = [(e.name, e.stat()) for e in os.scandir(folder)
                    if e.name.startswith("ev-") and e.name.endswith(".json") and e.is_file()]
@@ -307,6 +325,7 @@ def _cached_cases(root: Path) -> list[tuple[dict[str, Any], bytes]]:
             if hit[2] is not None:
                 result.append((hit[2], hit[3]))
         _CASE_CACHE[key] = fresh
+        _DIR_SIG[key0] = (dir_ns, time.monotonic(), list(result))
     return result
 
 
@@ -317,6 +336,7 @@ def _cases_snapshot(root: Path) -> list[dict[str, Any]]:
 
 def _forget_cached(path: Path) -> None:
     with _CASE_CACHE_LOCK:
+        _DIR_SIG.pop(_cache_key(Path(path).parent), None)
         entries = _CASE_CACHE.get(_cache_key(Path(path).parent))
         if entries:
             entries.pop(Path(path).name, None)

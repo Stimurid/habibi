@@ -480,5 +480,54 @@ class NewRepoTests(unittest.TestCase):
                                                    "rev-list", "--count", "HEAD"], text=True, encoding="utf-8", errors="replace").strip(), "1")
 
 
+class PublishDirTests(unittest.TestCase):
+    """Publishing a staged checkout is atomic, and a Windows handle on it must not kill the intake.
+
+    The file indexer and the antivirus hold a file inside a freshly written git checkout for a
+    moment; the rename into place then fails with WinError 5 (access denied). The publication is
+    repeated, not weakened: the same rename, never a partial tree.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.staging = self.root / ".proj.init-staging"
+        self.staging.mkdir()
+        self.target = self.root / "proj"
+
+    def test_a_locked_directory_is_published_on_the_next_attempt(self):
+        real = Path.rename
+        calls = []
+
+        def locked_once(self, other):
+            calls.append(str(other))
+            if len(calls) == 1:
+                raise PermissionError(5, "access denied", str(self))
+            return real(self, other)
+
+        with patch.object(Path, "rename", locked_once):
+            ep._publish_dir(self.staging, self.target, attempts=3, pause=0.01)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(self.target.is_dir())
+        self.assertFalse(self.staging.exists())
+
+    def test_a_name_that_appeared_meanwhile_is_still_refused(self):
+        taken_name = self.target
+
+        def taken(path, other):
+            taken_name.mkdir()
+            raise PermissionError(5, "access denied", str(path))
+
+        with patch.object(Path, "rename", taken):
+            with self.assertRaisesRegex(ValueError, "new_repo path appeared during initialization"):
+                ep._publish_dir(self.staging, self.target, attempts=3, pause=0.01)
+
+    def test_a_lock_that_never_frees_is_reported(self):
+        with patch.object(Path, "rename", side_effect=PermissionError(5, "access denied")):
+            with self.assertRaises(PermissionError):
+                ep._publish_dir(self.staging, self.target, attempts=2, pause=0.01)
+
+
 if __name__ == "__main__":
     unittest.main()

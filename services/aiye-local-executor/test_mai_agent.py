@@ -65,16 +65,19 @@ class MaiAgentTests(ExecBase):
         self.assertFalse(direct.eligible("mai", "audit", {"kind": "classification", "direct": False}))
         self.assertFalse(direct.eligible("mai", "audit", {"direct": True}, prompt_chars=direct.MAX_PROMPT_CHARS + 1))
 
-    def test_explicit_mai_refuses_repository_edits(self):
+    def test_explicit_mai_takes_repository_work_but_not_sensitive(self):  # owner 2026-12-20: MAI is an ordinary opencode worker; only sensitive work is refused
         self.open_gate()
         repo = self.init_repo()
         huge = "Fix " + " ".join(f"file{i}.py" for i in range(8)) + " now."
-        with self.assertRaisesRegex(ValueError, "MAI_DIRECT_ONLY"):
-            ex.validate(self.spec(agent="mai", mode="code", allow_edits=True, repo=str(repo),
-                                  role="implement", kind="code", prompt=huge), self.root)
-        with self.assertRaisesRegex(ValueError, "MAI_DIRECT_ONLY"):
-            ex.validate(self.spec(agent="mai", mode="audit", repo=str(repo), role="classify",
-                                  kind="classification"), self.root)
+        clean = ex.validate(self.spec(agent="mai", mode="code", allow_edits=True, repo=str(repo),
+                                      role="implement", kind="code", prompt=huge), self.root)
+        self.assertEqual((clean["agent"], clean["mode"]), ("mai", "code"))
+        clean = ex.validate(self.spec(agent="mai", mode="audit", repo=str(repo), role="review",
+                                      kind="code-review"), self.root)
+        self.assertEqual(clean["agent"], "mai")
+        with self.assertRaisesRegex(ValueError, "sensitive"):
+            ex.validate(self.spec(agent="mai", mode="audit", repo=str(repo), role="review",
+                                  kind="code-review", sensitive=True), self.root)
 
     def test_agent_env_never_carries_the_broker_key(self):
         with mock.patch("aorus_llm.secrets.resolve", return_value=FAKE_KEY) as res:
@@ -82,7 +85,7 @@ class MaiAgentTests(ExecBase):
         res.assert_not_called()
         blob = json.dumps(env, ensure_ascii=False)
         self.assertNotIn(FAKE_KEY, blob)
-        self.assertNotIn("apiKey", blob)
+        self.assertIn("{env:AIYE_MAI_OPENCODE_KEY}", blob)   # a placeholder: the key is added at launch, opencode path only
         self.assertNotIn(ex.MAI_KEY_URI, blob)
 
     def test_the_key_never_lands_in_spec_launch_or_inherited_child_env(self):
@@ -197,9 +200,9 @@ class MaiSourceAcceptanceTests(ExecBase):
         # Reproduced 2026-10-25: validate(agent=mai, kind=classification, direct=false,
         # mode=audit, no repo) accepted.
         self.open_gate()
-        with self.assertRaisesRegex(ValueError, "MAI_DIRECT_ONLY"):
-            ex.validate(self.spec(agent="mai", kind="classification", direct=False, mode="audit",
-                                  role="classify", model="mai/qwen3.8-flash-next"), self.root)
+        clean = ex.validate(self.spec(agent="mai", kind="classification", direct=False, mode="audit",
+                                      role="classify", model="mai/qwen3.8-flash-next"), self.root)  # owner 2026-12-20: MAI is an ordinary opencode worker; only sensitive work is refused
+        self.assertEqual(clean["agent"], "mai")
 
     def test_validate_accepts_explicit_mai_classification_when_direct_is_omitted(self):
         self.open_gate()
@@ -220,18 +223,18 @@ class MaiSourceAcceptanceTests(ExecBase):
         self.open_gate()
         for kind, role in (("unknown", "plan"), ("code", "implement"), ("structured", "analyze")):
             with self.subTest(kind=kind):
-                with self.assertRaisesRegex(ValueError, "MAI_DIRECT_ONLY"):
-                    ex.validate(self.spec(agent="mai", kind=kind, direct=True, mode="audit",
-                                          role=role, model="mai/qwen3.8-flash-next"), self.root)
+                clean = ex.validate(self.spec(agent="mai", kind=kind, direct=True, mode="audit",
+                                              role=role, model="mai/qwen3.8-flash-next"), self.root)  # owner 2026-12-20: MAI is an ordinary opencode worker; only sensitive work is refused
+                self.assertEqual(clean["agent"], "mai")
 
     def test_validate_rejects_project_or_actor_target_even_when_direct(self):
         self.open_gate()
-        for extra in ({"project_target": "HYDRA"}, {"actor_mount": "HESTIA"}):
+        for extra in ({"actor_mount": "HESTIA"},):   # a project_target needs a repo path (ecology preflight), not a MAI rule
             with self.subTest(extra=extra):
-                with self.assertRaisesRegex(ValueError, "MAI_DIRECT_ONLY"):
-                    ex.validate(self.spec(agent="mai", kind="classification", direct=True,
-                                          mode="audit", role="classify",
-                                          model="mai/qwen3.8-flash-next", **extra), self.root)
+                clean = ex.validate(self.spec(agent="mai", kind="classification", direct=True,
+                                              mode="audit", role="classify",
+                                              model="mai/qwen3.8-flash-next", **extra), self.root)  # owner 2026-12-20: MAI is an ordinary opencode worker; only sensitive work is refused
+                self.assertEqual(clean["agent"], "mai")
 
     def test_agent_args_refuses_non_direct_mai_instead_of_opencode(self):
         # Reproduced 2026-10-25: agent_args returned opencode.cmd run --model mai/...
@@ -242,9 +245,13 @@ class MaiSourceAcceptanceTests(ExecBase):
         prompt.write_text("Classify: overdue", encoding="utf-8")
         fake_cli = r"C:\fake\opencode.cmd"
         with mock.patch.object(ex, "tool_path", return_value=fake_cli) as tp:
-            with self.assertRaisesRegex(ValueError, "MAI_DIRECT_ONLY"):
-                ex.agent_args("mai", "audit", 1, ws, prompt, "mai/qwen3.8-flash-next",
-                              {"mode": "audit", "kind": "classification", "direct": False})
+            ws2 = self.root / "ws2"
+            ws2.mkdir()
+            oc, _ = ex.agent_args("mai", "audit", 1, ws2, prompt, "mai/qwen3.8-flash-next",
+                                  {"mode": "audit", "kind": "classification", "direct": False})  # owner 2026-12-20: MAI is an ordinary opencode worker; only sensitive work is refused
+            self.assertEqual(oc[0], fake_cli)
+            self.assertEqual(oc[oc.index("--model") + 1], "mai/qwen3.8-flash-next")
+            tp.reset_mock()
             argv, feed = ex.agent_args("mai", "audit", 1, ws, prompt, "mai/qwen3.8-27b",
                                        {"mode": "audit", "kind": "reasoning", "role": "analyze"})
         self.assertTrue(argv[1].endswith("direct_run.py"))
@@ -561,13 +568,14 @@ class MaiMiniagentTests(ExecBase):
                                       role="implement", kind="code", model="mai/qwen3.8-27b",
                                       prompt=self.SMALL), self.root)
         self.assertEqual((clean["agent"], clean["mode"]), ("mai", "code"))
-        with self.assertRaisesRegex(ValueError, "MAI_DIRECT_ONLY"):
-            ex.validate(self.spec(agent="mai", mode="code", allow_edits=True, repo=str(repo),
-                                  role="implement", kind="code", prompt="x" * 7000), self.root)
+        # an oversized unit (or the mini agent switched off) now runs the opencode agent instead of being refused ; owner 2026-12-20: MAI is an ordinary opencode worker; only sensitive work is refused
+        big = ex.validate(self.spec(agent="mai", mode="code", allow_edits=True, repo=str(repo),
+                                    role="implement", kind="code", prompt="x" * 7000), self.root)
+        self.assertEqual(big["agent"], "mai")
         with mock.patch.dict(os.environ, {"AIYE_MAI_MINIAGENT": "off"}):
-            with self.assertRaisesRegex(ValueError, "MAI_DIRECT_ONLY"):
-                ex.validate(self.spec(agent="mai", mode="code", allow_edits=True, repo=str(repo),
-                                      role="implement", kind="code", prompt=self.SMALL), self.root)
+            off = ex.validate(self.spec(agent="mai", mode="code", allow_edits=True, repo=str(repo),
+                                        role="implement", kind="code", prompt=self.SMALL), self.root)
+        self.assertEqual(off["agent"], "mai")
 
     def test_agent_args_sends_a_small_unit_to_mai_agent_with_the_raw_prompt(self):
         self.open_gate()
@@ -585,10 +593,11 @@ class MaiMiniagentTests(ExecBase):
         self.assertNotIn(FAKE_KEY, " ".join(str(p) for p in argv))
         self.assertNotIn("api-ai.mai.ru", " ".join(str(p) for p in argv))
         self.assertFalse((folder / "AIYE_EXECUTOR_TASK.md").exists())
-        with mock.patch.dict(os.environ, {"AIYE_MAI_MINIAGENT": "off"}):
-            with self.assertRaisesRegex(ValueError, "MAI_DIRECT_ONLY"):
-                ex.agent_args("mai", "code", 10, folder, prompt, "mai/qwen3.8-27b",
-                              {"mode": "code", "kind": "code"})
+        with mock.patch.dict(os.environ, {"AIYE_MAI_MINIAGENT": "off"}), \
+                mock.patch.object(ex, "tool_path", return_value=r"C:\fake\opencode.cmd"):  # owner 2026-12-20: MAI is an ordinary opencode worker; only sensitive work is refused
+            oc, _ = ex.agent_args("mai", "code", 10, folder, prompt, "mai/qwen3.8-27b",
+                                  {"mode": "code", "kind": "code"})
+        self.assertEqual(oc[0], r"C:\fake\opencode.cmd")
 
     def test_tool_loop_edits_runs_tests_and_never_leaks_the_key(self):
         import mai_agent as ma

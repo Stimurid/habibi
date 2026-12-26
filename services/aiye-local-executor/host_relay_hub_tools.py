@@ -40,6 +40,7 @@ TIMEOUT = 30
 MAX_OUT = 20000
 DEFAULT_MAX_BYTES = 20000
 HARD_MAX_BYTES = 200000
+FIND_TIMEOUT = 15   # 2026-12-20: a 30 s find ended in a client timeout; 15 s leaves room to answer (partial + advice) inside the chat budget
 FIND_MAX_RESULTS = 200
 FIND_MAX_DEPTH = 20
 DENY_NAME = re.compile(
@@ -48,7 +49,8 @@ DENY_NAME = re.compile(
 
 DEFAULT_CONFIG: dict[str, Any] = {
     # EXAMPLE HOSTS ONLY: aorustim / aorus-agent / lenovo / server1 / linux-box are the original author's machines.
-    # Replace them with your own hosts (name, transport, roots, allowed commands) before use.
+    # Replace with your own hosts (or set them in host_relay.json) before use.
+    # EXAMPLE HOSTS ONLY: replace with your own hosts (name, transport, roots, allowed commands) before use.
     "aorustim": {"transport": "local", "os": "windows",
                  "roots": ["C:\\projects", "C:\\AI\\llm\\logs", "D:\\AI"],
                  "run": {"services": "Get-Service tailscale,sshd | Format-Table -Auto | Out-String",
@@ -184,12 +186,12 @@ def _run_capture(argv: list[str], stdin_data: bytes | None, timeout: int, max_ou
         return code, (so + (("\n[stderr] " + se) if code and se else ""))[:max_out]
 
 
-def _go(h: dict[str, Any], host: str, op: str, args: dict[str, Any], script: str) -> tuple[int, str]:
+def _go(h: dict[str, Any], host: str, op: str, args: dict[str, Any], script: str, timeout: int = TIMEOUT) -> tuple[int, str]:
     """transport 'agent' (variant C): hand the job to the host's outbound-connecting agent; otherwise SSH/local `script`."""
     if h["transport"] == "agent":
         import agent_hub_server
-        return agent_hub_server.submit_job(host, op, args, TIMEOUT)
-    return _exec(h, script)
+        return agent_hub_server.submit_job(host, op, args, timeout)
+    return _exec(h, script, timeout)
 
 
 def _canonical_host(name: str) -> str:
@@ -317,7 +319,7 @@ def host_find(host: str, query: str = "", root: str = "", extensions: list[str] 
     code, out = _go(h, host, "find", {
         "query": query.strip(), "root": chosen_root, "extensions": exts,
         "max_results": n, "max_depth": depth,
-    }, script)
+    }, script, FIND_TIMEOUT)
     _audit({"host": host, "op": "find", "root": chosen_root[:200], "query": query[:120],
             "extensions": exts, "code": code, "bytes": len(out)})
     marker = out.split()[0] if out.split() else ""
@@ -326,7 +328,8 @@ def host_find(host: str, query: str = "", root: str = "", extensions: list[str] 
         reason = {"DENIED_OUTSIDE_ROOTS": "outside allowed roots", "NOT_FOUND": "not found"}.get(marker)
     if reason:
         return {"ok": False, "host": host, "error": reason, "roots": h["roots"]}
-    if code:
+    timed_out = code == 124
+    if code and not timed_out:
         return {"ok": False, "host": host, "exit": code, "error": out[:500]}
     items: list[dict[str, Any]] = []
     for line in out.splitlines():
@@ -340,8 +343,14 @@ def host_find(host: str, query: str = "", root: str = "", extensions: list[str] 
             continue
         if not DENY_NAME.search(str(item.get("path", ""))):
             items.append(item)
-    return {"ok": True, "host": host, "root": chosen_root, "query": query.strip(),
-            "extensions": exts, "count": len(items), "truncated": len(items) >= n, "files": items}
+    res: dict[str, Any] = {"ok": True, "host": host, "root": chosen_root, "query": query.strip(),
+                           "extensions": exts, "count": len(items), "truncated": len(items) >= n or timed_out,
+                           "files": items}
+    if timed_out:  # bug-01MAAESBXGA3: a slow walk used to return an empty exit-124 error; keep what was found
+        res["partial"] = True
+        res["advice"] = (f"search stopped at {FIND_TIMEOUT}s; {len(items)} match(es) found so far. "
+                         "Narrow `root` to a subfolder, add `extensions`, or lower max_depth and retry.")
+    return res
 
 
 def host_run(host: str, name: str) -> dict[str, Any]:
@@ -393,7 +402,10 @@ def host_read(host: str, path: str, max_bytes: int = DEFAULT_MAX_BYTES) -> dict[
     n = max(1, min(int(max_bytes), HARD_MAX_BYTES))
     script = "" if h["transport"] == "agent" else (
         _linux_read_script if h["os"] == "linux" else _windows_read_script)(path, h["roots"], n)
-    code, out = _go(h, host, "read", {"path": path, "max_bytes": n}, script)
+    if h["transport"] == "agent":
+        code, out = _go(h, host, "read", {"path": path, "max_bytes": n}, script)
+    else:  # the generic 20000-char output cap of _exec silently cut reads asked for up to 200000 (bug-01MA9ZXQEPEF)
+        code, out = _exec(h, script, max_out=n + 100)
     _audit({"host": host, "op": "read", "path": path[:200], "code": code, "bytes": len(out)})
     reason = {3: "outside allowed roots", 4: "not found", 5: "not a file"}.get(code)
     if code and not reason:  # ssh to a Windows host flattens exit codes to 1: fall back to the marker line
@@ -401,7 +413,14 @@ def host_read(host: str, path: str, max_bytes: int = DEFAULT_MAX_BYTES) -> dict[
                   "NOT_A_FILE": "not a file"}.get(out.split()[0] if out.split() else "")
     if reason:
         return {"ok": False, "host": host, "error": reason, "roots": h["roots"]}
-    return {"ok": code == 0, "host": host, "path": path, "exit": code, "truncated_at": n, "content": out}
+    returned = len(out.encode("utf-8"))
+    res: dict[str, Any] = {"ok": code == 0, "host": host, "path": path, "exit": code, "truncated_at": n,
+                           "returned_bytes": returned, "requested_bytes": n, "truncated": returned >= n,
+                           "content": out}
+    if res["truncated"]:
+        res["next"] = ("the file may be longer than the part returned: read the rest with "
+                       f"executor_host_fetch(host, path, offset={returned}) (base64 pages)")
+    return res
 
 
 # ---- Full mode (RDC parity, owner decision 2026-11-22): any command, any file, any path, on hosts with transport local/ssh.
@@ -409,6 +428,9 @@ def host_read(host: str, path: str, max_bytes: int = DEFAULT_MAX_BYTES) -> dict[
 # Kill switch: set "full": false for a host in host_relay.json, or create host-relay-full.off in C:/AI/llm/aiye-executor.
 FULL_OFF = Path("C:/AI/llm/aiye-executor/host-relay-full.off")
 FULL_MAX_OUT = 100000
+HUB_LIMIT_NOTE = ("exit 124 = the HUB killed the command at its timeout_s (the hub's hard limit is 600 s); the command did not fail by itself. "
+                  "A long run (full test suite, build, scan) goes to executor_proc_start(host, command, cwd, lane='work', ttl_s=<seconds>) "
+                  "and its output is read in parts with executor_proc_read(proc_id, offset=<last next_offset>).")
 FULL_MAX_TIMEOUT = 600  # detached + tree-kill + guaranteed receipt: a long suite (pytest ~240 s) may run in host_exec
 FETCH_MAX = 150000
 
@@ -441,6 +463,14 @@ def guard_refusal(host: str, command: str, op: str) -> dict[str, Any] | None:
         if verdict:
             local_model_door.log_refusal(host, command, verdict)
             _audit({"host": host, "op": op, "cmd": command[:300], "denied": local_model_door.RULE, "why": verdict["why"]})
+            return {**verdict, "host": host, "exit": None, "output": ""}
+    # Owner 2026-12-26: no agent windows in the owner's Chrome (browser_window_door.py); open chats are reached with tab_css.
+    import browser_window_door
+    if browser_window_door.enabled() and browser_window_door.guarded_host(host):
+        verdict = browser_window_door.check(command)
+        if verdict:
+            browser_window_door.log_refusal(host, command, verdict)
+            _audit({"host": host, "op": op, "cmd": command[:300], "denied": browser_window_door.RULE, "why": verdict["why"]})
             return {**verdict, "host": host, "exit": None, "output": ""}
     return None
 
@@ -550,8 +580,11 @@ def host_exec(host: str, command: str, timeout_s: int = 60, idempotency_key: str
                             "meanwhile, LOST (final: no receipt; the command may or may not have run - check its side effects before re-running). Stop polling at DONE or LOST. "
                             f"For commands longer than {FULL_MAX_TIMEOUT}s use executor_proc_start.")}
     code, out = box["r"]
-    return {"ok": code == 0, "host": host, "exit": code, "output": out, "truncated": len(out) >= FULL_MAX_OUT,
-            "call_id": call_id}
+    res = {"ok": code == 0, "host": host, "exit": code, "output": out, "truncated": len(out) >= FULL_MAX_OUT,
+           "call_id": call_id}
+    if code == 124:
+        res["limit_note"] = HUB_LIMIT_NOTE
+    return res
 
 
 def _running_reply(host: str, call_id: str, t: int, t0: float) -> dict[str, Any]:
@@ -565,7 +598,7 @@ def _running_reply(host: str, call_id: str, t: int, t0: float) -> dict[str, Any]
                         f"For commands longer than {FULL_MAX_TIMEOUT}s use executor_proc_start.")}
 
 
-DISPATCH_BUDGET_S = 20  # whole facade call (dispatcher start-up + wait) stays well under the chat's tool_use cut (owner 2026-12-19: все чаты рвались на You stopped, calls.jsonl показал кластер host_exec ровно на 28 с - ChatGPT MCP tool_use timeout оказался короче комментария о «~45 s» в исходнике; при 20 с клиент успевает получить RUNNING+call_id и продолжить через executor_host_exec_recent)
+DISPATCH_BUDGET_S = 13  # whole facade call (dispatcher start-up + wait) stays well under the chat's tool_use cut (owner 2026-12-19: все чаты рвались на You stopped, calls.jsonl показал кластер host_exec ровно на 28 с - ChatGPT MCP tool_use timeout оказался короче комментария о «~45 s» в исходнике; при 20 с клиент успевает получить RUNNING+call_id и продолжить через executor_host_exec_recent)
 
 
 DONE_MARKER_TTL_S = 600   # a .done marker is only for the caller still waiting (<= DISPATCH_BUDGET_S); the receipt is in the audit
@@ -676,8 +709,11 @@ def _exec_detached(host: str, command: str, t: int, t0: float, call_id: str) -> 
                         p.unlink()
                     except OSError:
                         pass
-                return {"ok": code == 0, "host": host, "exit": code, "output": out, "truncated": len(out) >= FULL_MAX_OUT,
-                        "call_id": call_id}
+                res = {"ok": code == 0, "host": host, "exit": code, "output": out, "truncated": len(out) >= FULL_MAX_OUT,
+                       "call_id": call_id}
+                if code == 124:
+                    res["limit_note"] = HUB_LIMIT_NOTE
+                return res
             except (OSError, ValueError, KeyError):
                 pass  # half-written marker: look again
         time.sleep(0.25)
@@ -699,7 +735,7 @@ def host_exec_recent(host: str = "", limit: int = 5, call_id: str = "") -> dict[
         call_id = key_call_id(host, call_id)
     # bytes from the end; the audit is tens of MB, never read all of it. A call_id is nearly always recent: look in the last
     # 2 MB first and widen only if it is not there (the 24 MB read took up to 27 s, over half the chat's call budget).
-    steps = (2, 24) if call_id else (6,)
+    steps = (2, 8) if call_id else (6,)   # 2026-12-20: 24 MB cost up to 27 s for every key that was not there; 8 MB is days of calls
     lines: list[str] = []
     for mb in steps:
         try:
@@ -751,7 +787,7 @@ def host_exec_recent(host: str = "", limit: int = 5, call_id: str = "") -> dict[
         if not d and not s0:
             if call_id:
                 out.append({"call_id": cid, "status": "UNKNOWN", "terminal": True,
-                            "next": "no such call_id in the hub audit tail (wrong id, or the record expired); do not poll. "
+                            "next": "no such call_id in the last 8 MB of the hub audit (wrong id/key, wrong host, or older than days); do not poll. "
                                     "Verify by the command's own side effects (files, processes) before re-running"})
             continue
         base = d or s0
@@ -765,6 +801,7 @@ def host_exec_recent(host: str = "", limit: int = 5, call_id: str = "") -> dict[
                          "output_tail": d.get("tail", "")})
             if d.get("code") == 124:
                 item["timed_out"] = True
+                item["limit_note"] = HUB_LIMIT_NOTE
         else:
             limit_s = float(s0.get("timeout_s") or FULL_MAX_TIMEOUT)
             started = _parse_t(s0.get("t"))

@@ -29,10 +29,13 @@ ALLOWED_OWNERS = tuple(o for o in os.environ.get("AIYE_CI_OWNERS", "OWNER").spli
 LABELS = "self-hosted,Linux,X64,aorus-ci,mint"
 RUNNERS_DIR = "/home/user/runners"
 TEMPLATE_SLUG = "kairoskopion"  # an existing runner dir whose binaries are copied for a new runner
-MAX_ACTIVE = int(os.environ.get("AIYE_CI_MAX_ACTIVE", "3"))
+# Owner 2026-12-20: 3 slots / 2G slice starved runs (mint-proteus came up and went offline for 15 min while chiron and projecth
+# held the slots and the slice sat at its 2G high mark). Mint has 24 GB / 4 cores, ~14 GB free: 6 slots, slice 6G/8G, 400%.
+# The slice values are applied on Mint in /etc/systemd/system/gh-runners.slice (backup .bak-20261220); here they are reported.
+MAX_ACTIVE = int(os.environ.get("AIYE_CI_MAX_ACTIVE", "6"))
 IDLE_MINUTES = int(os.environ.get("AIYE_CI_IDLE_MIN", "15"))
 UNIT_LIMITS = {"MemoryHigh": "1500M", "MemoryMax": "2G", "CPUQuota": "200%"}
-SLICE_LIMITS = {"MemoryHigh": "2G", "MemoryMax": "3G", "CPUQuota": "300%", "CPUWeight": "50"}
+SLICE_LIMITS = {"MemoryHigh": "6G", "MemoryMax": "8G", "CPUQuota": "400%", "CPUWeight": "50"}
 LOG = Path(os.environ.get("AIYE_CI_LOG", str(Path(__file__).resolve().parent / "ci_runner.log")))
 REPO_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})$")
 SETUP_ETA = "runner will be ready in about 5 minutes"

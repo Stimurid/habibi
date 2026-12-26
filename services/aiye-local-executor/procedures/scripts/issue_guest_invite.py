@@ -19,7 +19,7 @@ from pathlib import Path
 ACCOUNT = "guest_savelyeva"
 ANCHOR = "C2-ORG-SAS"
 GRANT = "owner-conversation-2026-11-26:guest-invite-only"
-BOT = "sas_agros_bot"
+BOT = "example_bot"
 
 def main():
     required = ("SAS2_GUEST_INVITE_GRANT","SAS2_AUTH_FILE","SAS2_USERS_FILE",

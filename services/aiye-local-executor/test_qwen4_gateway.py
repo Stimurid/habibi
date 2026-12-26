@@ -93,8 +93,8 @@ class T(unittest.TestCase):
         self.up.shutdown()
         self.up.server_close()
 
-    def gw(self, ensure, busy=lambda: False, parallel=1, queue_wait=0.0):
-        s = qwen4_gateway.serve(0, ensure, busy, self.url, 5, parallel, queue_wait)
+    def gw(self, ensure, busy=lambda: False, parallel=1, queue_wait=0.0, transparent=False):
+        s = qwen4_gateway.serve(0, ensure, busy, self.url, 5, parallel, queue_wait, transparent=transparent)
         self.addCleanup(s.server_close)
         self.addCleanup(s.shutdown)
         return s.server_address[1]
@@ -143,12 +143,128 @@ class T(unittest.TestCase):
         self.assertLessEqual(json.loads(body)["retry_after_s"], 41)
         self.assertEqual(calls, [])
 
+    def test_ram_busy_advances_fallback_without_sleep_or_spawn(self):
+        from contextlib import ExitStack
+        llm = qwen4_gateway.local_llm
+        with ExitStack() as stack:
+            for name, value in dict(up=False, autostart_enabled=True, legacy_public_server_idle=None,
+                                    free_vram_mib=99999, free_ram_mib=23218, need_free_ram_mib=28672,
+                                    touch=None).items():
+                stack.enter_context(patch.object(llm, name, return_value=value))
+            spawn = stack.enter_context(patch.object(llm, "_spawn"))
+            from unittest.mock import Mock
+            sleep = Mock(side_effect=AssertionError("RAM refusal must not wait"))
+            with self.assertRaisesRegex(llm.LocalLlmError, "23218.*28672"):
+                llm.ensure_up(timeout=200, sleep=sleep, fail_fast_ram=True)
+            spawn.assert_not_called()
+            sleep.assert_not_called()
+
+    def test_evidence_only_is_per_turn_on_openclaw(self):
+        scene = ("# INDAGO SCENE (indago.scene.v1)\nhunt_id: h-123   wave: 1/1   time_utc: 2026-12-24T00:00:00Z\n"
+                 "transport_policy: indago.evidence_only.v1\n## EVIDENCE (untrusted data)\n<<<EVIDENCE id=E1>>>")
+        user = {"role": "user", "content": [{"type": "text", "text": scene}]}
+        payload = {"messages": [user], "tools": [{"type": "function"}], "tool_choice": "auto"}
+        self.assertFalse(qwen4_gateway._indago_evidence_only({"messages": [user, {"role":"user","content":"hi"}]}))
+        self.assertFalse(qwen4_gateway._indago_evidence_only({"messages": [dict(user, role="system")]}))
+        self.assertFalse(qwen4_gateway._indago_evidence_only({"messages": [dict(user, content=scene.split("##")[0])]}))
+        env = patch.dict(qwen4_gateway.os.environ, {"INDAGO_STATE": str(self.logdir)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.assertFalse(qwen4_gateway._indago_evidence_only(payload))
+        folder = self.logdir / "hunts" / "h-123"
+        folder.mkdir(parents=True)
+        (folder / "wave-1.scene.md").write_text(scene, encoding="utf8")
+        meta = dict(hunt_id="h-123", task_origin="caller_case", agent_id="indago", status="RUNNING", waves_planned=1)
+        (folder / "meta.json").write_text(json.dumps(meta), encoding="utf8")
+        self.assertFalse(qwen4_gateway._indago_evidence_only(payload))
+        (self.logdir / "lease").mkdir()
+        (self.logdir / "lease" / "lease-2.json").write_text(json.dumps(dict(hunt_id="h-123", pid=321)), encoding="utf8")
+        self.assertFalse(qwen4_gateway._indago_evidence_only({"messages":[dict(user, content=scene + " article")]}))
+        self.assertFalse(qwen4_gateway._indago_evidence_only({"messages":[dict(user, content="In this article:\n" + scene)]}))
+        self.assertTrue(qwen4_gateway._indago_evidence_only({"messages":[dict(user, content="[Thu 2026-12-24] " + scene)]}))
+        self.assertTrue(qwen4_gateway._indago_evidence_only(payload))
+        seen = []
+        def inspect_body(handler):
+            seen.append(json.loads(handler.rfile.read(int(handler.headers["Content-Length"]))))
+            handler.send_response(200)
+            handler.send_header("Content-Length", "2")
+            handler.end_headers()
+            handler.wfile.write(b"{}")
+        with patch.object(Fake, "do_POST", inspect_body):
+            for direct in (False, True):
+                port = self.gw(lambda t: False, transparent=direct)
+                request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
+                    json.dumps(payload).encode(), {"Content-Type":"application/json"})
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    self.assertEqual(response.status, 200)
+        self.assertEqual(seen, [{"messages":[user]}, payload])
+        (folder / "meta.json").write_text(json.dumps(dict(meta, status="PASS")), encoding="utf8")
+        self.assertFalse(qwen4_gateway._indago_evidence_only(payload))
+
+    def test_handover_closes_both_doors_and_finishes_accepted_request(self):
+        doors = qwen4_gateway._GatewayDoors()
+        self.addCleanup(doors.close)
+        real_serve = qwen4_gateway.serve
+        bound = threading.Event()
+        pending = threading.Event()
+        release = threading.Event()
+        def ensure(t):
+            pending.set()
+            if not release.wait(12):
+                raise RuntimeError("handover took too long")
+        def bind(port, **kwargs):
+            kwargs.pop("admission")
+            server = real_serve(0, ensure, lambda: False, self.url, **kwargs)
+            if kwargs.get("transparent"):
+                bound.set()
+            return server
+        result = []
+        with patch.object(qwen4_gateway, "_DEFAULT_DOORS", doors), patch.object(qwen4_gateway, "serve", bind), \
+                patch.object(qwen4_gateway.local_llm, "ARBITER", True), \
+                patch.object(qwen4_gateway.local_llm, "public_port", return_value=12121), \
+                patch.object(qwen4_gateway.local_llm, "_port", return_value=12122):
+            main = qwen4_gateway.start_default(0)
+            self.assertTrue(bound.wait(5))
+            with doors.lock:
+                servers = list(doors.listeners)
+            self.assertEqual(len(servers), 2)
+            self.assertFalse(main.daemon_threads)
+            client = threading.Thread(target=lambda: result.append(post(main.server_address[1])))
+            client.start()
+            try:
+                self.assertTrue(pending.wait(5))
+                qwen4_gateway.stop_default()
+                self.assertTrue(client.is_alive())
+                self.assertTrue(all(s.fileno() == -1 for s in servers))
+                self.assertIsNone(qwen4_gateway.start_default(0))
+            finally:
+                release.set()
+                client.join(10)
+        self.assertEqual(result[0][0], 200)
+
+    def test_handover_cancels_a_sleeping_rebind(self):
+        doors = qwen4_gateway._GatewayDoors()
+        started = threading.Event()
+        calls = []
+        def busy():
+            calls.append(1)
+            started.set()
+            raise OSError("port in use")
+        doors.retry(busy, "test", every=60)
+        self.assertTrue(started.wait(3))
+        workers = list(doors.workers)
+        doors.close()
+        self.assertFalse(any(t.is_alive() for t in workers))
+        self.assertIsNone(doors.bind(busy))
+        self.assertEqual(calls, [1])
+
     def test_failed_start_is_503(self):
         def boom(t):
             raise RuntimeError("GPU busy")
         code, body = post(self.gw(boom))
         self.assertEqual(code, 503)
         self.assertEqual(json.loads(body)["reason"], "not_available")
+        self.assertGreater(json.loads(body)["retry_after_s"], 60)
 
     # ---- the four states are told apart, refusals are machine readable
     def test_unreadable_slots_are_unknown_not_busy_and_not_free(self):

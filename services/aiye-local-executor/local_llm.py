@@ -6,7 +6,7 @@ A `local` job starts it on demand (and waits for it), and a worker unloads it ag
   ensure_up()  - start the server if it does not answer; waits for free VRAM and free RAM first (another heavy process, e.g. transcription,
                  may hold the GPU; browser tabs and agent sessions may hold the RAM). AIYE_LOCAL_LLM_NEED_RAM_MIB overrides the RAM threshold.
   lease()      - a running local job holds the server; the idle worker never unloads while a lease is held
-  idle_worker  - supervisor thread: unload after AIYE_LOCAL_LLM_IDLE_SECONDS (default 900) without a lease and without a request in flight
+  idle_worker  - supervisor thread: unload after AIYE_LOCAL_LLM_IDLE_SECONDS (default 60) without a lease and without a request in flight
   AIYE_LOCAL_LLM_AUTOSTART=off turns all of this off (the server is then managed by hand, as before).
 """
 from __future__ import annotations
@@ -49,7 +49,8 @@ NEED_FREE_VRAM_MIB = 6500          # n-cpu-moe 40 + ctx 131072 takes ~5.8 GB (me
 # the 64 GB machine into paging (Chrome tabs no longer opened). Needed free RAM = that footprint + headroom for the rest of the machine.
 NEED_FREE_RAM_MIB = int(os.environ.get("AIYE_LOCAL_LLM_NEED_RAM_MIB", "0")) or None
 START_TIMEOUT = 600.0              # waiting for the GPU to be free + loading the model
-IDLE_SECONDS = float(os.environ.get("AIYE_LOCAL_LLM_IDLE_SECONDS", "900"))
+# Owner decision 2026-12-22: unload the resident model about a minute after the last local job (was 900 s) - it holds 13-16 GB of RAM.
+IDLE_SECONDS = float(os.environ.get("AIYE_LOCAL_LLM_IDLE_SECONDS", "60"))
 
 _start_lock = threading.Lock()
 _state_lock = threading.Lock()
@@ -173,7 +174,10 @@ def need_free_ram_mib() -> int:
     if NEED_FREE_RAM_MIB:
         return NEED_FREE_RAM_MIB
     with_vision = bool(MMPROJ and Path(MMPROJ).is_file())
-    return (25 if with_vision else 22) * 1024 + 3 * 1024      # footprint + 3 GB headroom for the browser and the rest
+    # Qwen4 IQ3_XXS, n-cpu-moe 40: trial 2026-12-23 loaded in 15 s with 18 GiB available; resident set ~6 GiB after the first answer, growing
+    # toward the 13-16 GiB measured on a long run (mmap pages are evictable and count as available). The old 22/25 GiB were the Qwen3.6 figures
+    # and refused every start while Chrome held ~22 GiB (gateway answered not_available for hours with the server never started).
+    return (16 if with_vision else 13) * 1024 + 3 * 1024      # footprint + 3 GB headroom for the browser and the rest
 
 
 def touch() -> None:
@@ -238,7 +242,7 @@ def _spawn(parallel: int | None = None) -> subprocess.Popen:
                             stderr=open(LOG_DIR / "server.err", "ab"), creationflags=flags, close_fds=True)
 
 
-def ensure_up(timeout: float = START_TIMEOUT, sleep=time.sleep) -> bool:
+def ensure_up(timeout: float = START_TIMEOUT, sleep=time.sleep, *, fail_fast_ram: bool = False) -> bool:
     """True if this call started the server, False if it was already up. Raises LocalLlmError when it cannot be brought up in time."""
     touch()
     if up():
@@ -264,6 +268,10 @@ def ensure_up(timeout: float = START_TIMEOUT, sleep=time.sleep) -> bool:
             ram_ok = ram is None or ram >= need_ram
             if gpu_ok and ram_ok:
                 break
+            # The OpenClaw fallback chain can use another provider immediately.
+            # Check under the same start lock so an in-progress load is not rejected.
+            if fail_fast_ram and not ram_ok:
+                raise LocalLlmError(f"RAM busy: {ram} MiB available, the local model needs {need_ram} MiB")
             if time.monotonic() > deadline:
                 if not gpu_ok:
                     raise LocalLlmError(f"GPU busy: {free} MiB free, the local model needs {NEED_FREE_VRAM_MIB} MiB (another heavy process, e.g. transcription)")
@@ -330,7 +338,7 @@ def unload_if_idle(emit=None, root=None) -> bool:
     return stopped
 
 
-def idle_worker(root, stop_event: threading.Event, emit=None, interval: float = 60.0) -> None:
+def idle_worker(root, stop_event: threading.Event, emit=None, interval: float = 15.0) -> None:
     touch()                              # a server found already running at supervisor start gets a full idle window
     while not stop_event.is_set():
         with contextlib.suppress(Exception):

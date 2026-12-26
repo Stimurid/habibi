@@ -1,8 +1,12 @@
 """Outage watch for owner-gated network providers (owner rule 2026-12-01).
 
 When a provider's server stops answering and jobs start dying on it (the alarm lamp «Ц» lights with mass_fail), the hub closes that provider's gate
-by itself, then keeps asking whether it is back: first probe one hour after the closing, then every three hours. The first probe that gets an HTTP answer
-from the provider's API opens the gate again (to the owner's default when there is one).
+by itself, then keeps asking whether it is back: one probe a day (owner 2026-12-25: a failed job is simply sent elsewhere, so no frequent checks; was
+first probe after 1 h, then every 3 h). The first probe that gets an HTTP answer from the provider's API opens the gate again (to the owner's default
+when there is one).
+
+Nothing here polls: the job folders are walked only after a watched provider's job has just died on 'unreachable' (note_job_end, called when a job ends),
+and for the next FAIL_WINDOW_S at most; with no such death a tick reads one small state file.
 
 Only the gate THIS module closed (or the owner's close it was told to adopt) is ever reopened here; a gate the owner opened by hand drops out of the watch.
 State: <root>/provider_outage.json; journal: <root>/provider_outage.log (jsonl). One probe at a time per provider, in a daemon thread: the supervisor tick never waits.
@@ -19,18 +23,35 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+import json_cache
+
 FILE = "provider_outage.json"
 LOG = "provider_outage.log"
 WATCH = ("mai", "tyumgu")
 ACTOR = "outage-watch (owner rule 2026-12-01)"
-FIRST_PROBE_S = 3600.0
-NEXT_PROBE_S = 3 * 3600.0
+FIRST_PROBE_S = 24 * 3600.0
+NEXT_PROBE_S = 24 * 3600.0
 FAIL_COUNT = 3                 # same threshold as the alarm lamp's mass_fail
 FAIL_WINDOW_S = 600.0
 PROBE_TIMEOUT_S = 20.0
 
 _lock = threading.Lock()
 _probing: set[str] = set()
+_suspect: dict[str, float] = {}      # provider -> when a job of it last died on 'unreachable' (set by note_job_end)
+
+
+def note_job_end(agent: Any, diagnosis: Any, reason: Any = "", now: float | None = None) -> bool:
+    """A job just ended: remember that a watched provider lost one on 'unreachable' (the only thing that makes tick() walk the job folders)."""
+    if agent not in WATCH:
+        return False
+    try:
+        text = json.dumps(diagnosis or {}, ensure_ascii=False) + str(reason or "")
+    except (TypeError, ValueError):
+        text = str(diagnosis) + str(reason or "")
+    if not re.search(r"unreachable", text, re.I):
+        return False
+    _suspect[str(agent)] = time.time() if now is None else now
+    return True
 
 
 def _iso(ts: float) -> str:
@@ -63,11 +84,12 @@ def unreachable_failures(root: Path, now: float) -> dict[str, list[str]]:
     """provider -> job ids that died on 'unreachable' within the window (status.json mtime pre-filter, then the receipt's diagnosis)."""
     out: dict[str, list[str]] = {}
     edge = now - FAIL_WINDOW_S
-    for st in (Path(root) / "jobs").glob("jx-*/status.json"):
+    for folder in (Path(root) / "jobs").glob("jx-*"):
+        st = folder / "status.json"
         try:
             if st.stat().st_mtime < edge:
                 continue
-            rec = json.loads(st.read_text(encoding="utf-8-sig"))
+            rec = json_cache.read(st)
         except (OSError, ValueError):
             continue
         agent = rec.get("agent")
@@ -167,8 +189,9 @@ def _probe_job(root: Path, provider: str, probe_fn: Callable[[str], tuple[bool, 
 
 def tick(root: Path, now: float | None = None, *, probe_fn: Callable[[str], tuple[bool, str]] = probe,
          reopen_fn: Callable[[str, str], None] = reopen, is_open_fn: Callable[[str], bool] | None = None,
-         close_fn: Callable[[str, str], None] | None = None, sync: bool = False) -> dict[str, Any]:
-    """Called from the supervisor loop (cheap): close on a burst of 'unreachable' failures, probe when a probe is due."""
+         close_fn: Callable[[str, str], None] | None = None, sync: bool = False, scan: bool | None = None) -> dict[str, Any]:
+    """Called from the supervisor loop (cheap): close on a burst of 'unreachable' failures, probe when a probe is due.
+    The job folders are walked only when `scan` says so; by default when a watched provider lost a job within FAIL_WINDOW_S (note_job_end)."""
     now = time.time() if now is None else now
     if is_open_fn is None or close_fn is None:
         g = _gates()
@@ -183,7 +206,9 @@ def tick(root: Path, now: float | None = None, *, probe_fn: Callable[[str], tupl
                 done["released"].append(prov)
                 _log(root, event="released_owner_opened", provider=prov)
         changed = bool(done["released"])
-        fails = unreachable_failures(root, now)
+        if scan is None:
+            scan = any(now - t <= FAIL_WINDOW_S for t in _suspect.values())
+        fails = unreachable_failures(root, now) if scan else {}
         for prov in WATCH:
             if prov not in state and len(fails.get(prov, [])) >= FAIL_COUNT and is_open_fn(prov):
                 close_fn(prov, ACTOR)

@@ -199,7 +199,9 @@ def review_terminal(root: Path, jid: str, spec: dict[str, Any], status: str,
     rung = state["rung"]
     limits = _limits(state)
     fix = {**_base(author), "agent": "auto" if rung == "premium" else author["agent"], "kind": "code", "role": "fix",
-           "model_tier": "standard" if rung == "premium" else rung, "mode": "code", "allow_edits": True, "run_tests": True,
+           "model_tier": "standard" if rung == "premium" else rung, "mode": "code", "allow_edits": True,
+           "run_tests": bool(rec.get("tests", True)),
+           **({"path_scope": author["path_scope"]} if author.get("path_scope") else {}),
            **({"avoid": [author["agent"]]} if rung == "premium" else {}),
            **limits,
            "repo": rec["repo"], "ref": "@after", "after": spec["after"],
@@ -268,6 +270,7 @@ def rework_tests_terminal(root: Path, jid: str, spec: dict[str, Any], tests: dic
     fix = {**_base(spec), "agent": "auto" if rung == "premium" else spec["agent"], "kind": "code", "role": "fix", "model_tier": "standard" if rung == "premium" else rung,
            **({"avoid": [spec["agent"]]} if rung == "premium" else {}),
            "mode": "code", "allow_edits": True, "run_tests": True, **limits,
+           **({"path_scope": spec["path_scope"]} if spec.get("path_scope") else {}),
            "repo": rec["repo"], "ref": "@after", "after": jid, "fix_for": jid,
            "fix_cycles_left": 0, "tests_ref": spec.get("tests_ref") or spec.get("ref_sha") or spec.get("ref"),
            "order_id": oid, "step_id": f"review-fix-{state['round']}",

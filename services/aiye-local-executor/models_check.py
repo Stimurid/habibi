@@ -30,6 +30,7 @@ CACHE_FILE = "model_list_cache.json"
 PROBLEMS_FILE = "model_problems.json"
 CACHE_SECONDS = 6 * 3600
 CHECKED_AGENTS = ("opencode", "openrouter", "anthropic")
+LOCAL_PREFIX = "local/"
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 HERE = Path(__file__).resolve().parent
 
@@ -135,6 +136,8 @@ def configured_ids(models_cfg: dict[str, Any], routing_cfg: dict[str, Any]) -> d
 
     def add(model: Any, where: str) -> None:
         model = str(model or "").strip()
+        if model.startswith(LOCAL_PREFIX):  # served by the hub agent `local` (llama.cpp), never by the opencode CLI catalogue
+            return  # bug-01MAA1DDJAVF: local/qwen4 listed in coding_ceiling.opencode read as "gone" and flagged jobs of agent local
         if model:
             found.setdefault(model, set()).add(where)
 

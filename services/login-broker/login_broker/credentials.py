@@ -10,9 +10,10 @@ Naming rule (see README):
     Proteus/secret/web/<host>           blob is "user\\npassword"
     secret://web/<host>.<user>          same, addressed as a URI
 
-Any other existing entry is accepted as a fallback candidate: a generic
-credential whose target name contains the host (or its registrable domain),
-or one whose trailing segment is the user name we are about to use.
+Other existing entries (``git:https://github.com``, ``gh:github.com:<user>``) are
+accepted only when their name contains exactly this host, or its parent domain, as
+a whole name. An entry is never chosen because its user name matches: the page
+controls the pre-filled user name, so that would hand one site's password to another.
 """
 
 from __future__ import annotations
@@ -133,6 +134,44 @@ def read(target: str) -> tuple[str, str | None, str] | None:
         dll.CredFree(ctypes.cast(out, ctypes.c_void_p))
 
 
+def _write_dll():
+    dll = _advapi()
+    dll.CredWriteW.argtypes = [ctypes.POINTER(_CREDENTIAL), wintypes.DWORD]
+    dll.CredWriteW.restype = wintypes.BOOL
+    dll.CredDeleteW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+    dll.CredDeleteW.restype = wintypes.BOOL
+    return dll
+
+
+def exists(target: str) -> bool:
+    return read(target) is not None
+
+
+def write(target: str, password: str, user: str = "proteus") -> None:
+    """Store a generic credential (blob = password, UTF-16LE, the same shape as `cmdkey /generic`). Never logs or returns the password."""
+    if not target or not password:
+        raise CredentialStoreError("target and password are required")
+    dll = _write_dll()
+    raw = password.encode("utf-16-le")
+    buf = (ctypes.c_byte * len(raw)).from_buffer_copy(raw)
+    cred = _CREDENTIAL()
+    cred.Type = CRED_TYPE_GENERIC
+    cred.TargetName = target
+    cred.UserName = user
+    cred.CredentialBlobSize = len(raw)
+    cred.CredentialBlob = ctypes.cast(buf, ctypes.POINTER(ctypes.c_byte))
+    cred.Persist = 2        # CRED_PERSIST_LOCAL_MACHINE
+    ok = dll.CredWriteW(ctypes.byref(cred), 0)
+    err = ctypes.get_last_error()
+    ctypes.memset(buf, 0, len(raw))
+    if not ok:
+        raise CredentialStoreError(f"CredWrite failed (code {err})")
+
+
+def delete(target: str) -> bool:
+    return bool(_write_dll().CredDeleteW(target, CRED_TYPE_GENERIC, 0))
+
+
 def enumerate_targets() -> list[str]:
     """Every generic credential target on this account. Names only, no blobs."""
     dll = _advapi()
@@ -158,8 +197,25 @@ def registrable_domain(host: str) -> str:
     return ".".join(labels[-2:])
 
 
+def entry_is_for_host(target: str, host: str) -> bool:
+    """True when the entry name is bound to exactly this host.
+
+    ``web/<host>`` and ``web/<host>.<user>`` match by prefix. Entries written by other
+    tools match only if the host stands alone in the name: ``hub.com`` is not in
+    ``git:https://github.com`` and ``192.168.1.1`` is not in ``192.168.1.14``.
+    """
+    low, host = target.lower(), host.lower()
+    if not host:
+        return False
+    own = f"{SECRET_PREFIX}web/".lower()
+    if low.startswith(own):
+        rest = low[len(own):]
+        return rest == host or rest.startswith(host + ".")
+    return re.search(r"(?<![\w.-])" + re.escape(host) + r"(?![\w-]|\.\w)", low) is not None
+
+
 def _split_target(target: str) -> tuple[str, str]:
-    """'Proteus/secret/UNBOUND/router.aw1000.home.root' -> ('...', 'root')."""
+    """'Proteus/secret/web/router.example.root' -> ('...', 'root')."""
     body = target[len(SECRET_PREFIX):] if target.startswith(SECRET_PREFIX) else target
     for separator in (".", "/", ":"):
         if separator in body:
@@ -199,9 +255,6 @@ def candidate_targets(host: str, username: str | None, *, credential: str | None
         if username:
             add(f"web/{name}.{username}")
         add(f"web/{name}")
-    if username:
-        add(f"web/{host}.{username}")
-        add(f"{host}.{username}")
 
     try:
         existing = [t for t in enumerate_targets() if t]
@@ -211,23 +264,22 @@ def candidate_targets(host: str, username: str | None, *, credential: str | None
     lowered = sorted({(t.lower(), t) for t in existing})
     for needle in hosts:
         for low, original in lowered:
-            if needle in low:
-                add_raw(original)
-    if username:
-        for low, original in lowered:
-            head, tail = _split_target(original)
-            if tail.lower() == username.lower():
+            if entry_is_for_host(original, needle):
                 add_raw(original)
     return wanted
 
 
-def _derive_username(entry_username: str | None, target: str, requested: str | None, blob_user: str | None) -> str | None:
+def _derive_username(entry_username: str | None, target: str, requested: str | None, blob_user: str | None, host: str = "") -> str | None:
     if requested:
         return requested
     if blob_user:
         return blob_user
     if entry_username and entry_username.lower() not in {"proteus"}:
         return entry_username
+    for name in (host, registrable_domain(host)) if host else ():
+        prefix = f"{SECRET_PREFIX}web/{name}."
+        if target.lower().startswith(prefix.lower()) and len(target) > len(prefix):
+            return target[len(prefix):]      # web/<host>.<login>: the login itself may contain dots (an e-mail)
     _, tail = _split_target(target)
     if tail and re.fullmatch(r"[A-Za-z][A-Za-z0-9._@-]{1,31}", tail) and not tail.isdigit():
         return tail
@@ -265,7 +317,7 @@ def resolve_all(
         found.append(
             StoredSecret(
                 target=name,
-                username=_derive_username(entry_user, name, requested, blob_user),
+                username=_derive_username(entry_user, name, requested, blob_user, host),
                 password=secret,
             )
         )

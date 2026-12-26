@@ -14,6 +14,8 @@ import statistics
 from pathlib import Path
 from typing import Any, Optional
 
+import json_cache
+
 SIZE_BUCKETS = ((2_000, "S"), (8_000, "M"), (30_000, "L"))
 MIN_EVIDENCE = 5
 BAD_QUALITY = {"SUSPECT_EMPTY", "INCOMPLETE", "TESTS_FAILED"}
@@ -31,9 +33,13 @@ def size_bucket(prompt_chars: int) -> str:
 
 def _read(path: Path) -> Optional[dict[str, Any]]:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json_cache.read(path)
     except (OSError, ValueError):
         return None
+
+
+def _text_chars(data: bytes) -> int:
+    return len(data.decode("utf-8").replace("\r\n", "\n"))
 
 
 _RECORDS_CACHE: dict[str, Any] = {"key": None, "rows": []}
@@ -86,12 +92,15 @@ def _load_records_uncached(root: Path) -> list[dict[str, Any]]:
         if started and ended:
             from datetime import datetime
             seconds = (datetime.fromisoformat(ended) - datetime.fromisoformat(started)).total_seconds()
-        prompt = folder / "prompt.txt"
+        try:
+            prompt_chars = json_cache.derived(folder / "prompt.txt", "chars", _text_chars)
+        except FileNotFoundError:
+            prompt_chars = 0
         diag = receipt.get("diagnosis") or {}
         out.append({
             "job_id": spec["job_id"], "agent": spec["agent"], "model": spec.get("model") or "(cli default)",
             "tier": spec.get("model_tier"), "role": spec.get("role") or "unknown", "kind": spec.get("kind"),
-            "mode": spec.get("mode"), "size": size_bucket(len(prompt.read_text(encoding="utf-8")) if prompt.exists() else 0),
+            "mode": spec.get("mode"), "size": size_bucket(prompt_chars),
             "state": receipt.get("state"), "quality": receipt.get("quality"), "diag": diag.get("class"),
             "seconds": seconds, "attempt": spec.get("attempt", 1), "retry_of": spec.get("retry_of"),
             "experiment": bool(spec.get("experiment")), "ticket": spec.get("ticket"),

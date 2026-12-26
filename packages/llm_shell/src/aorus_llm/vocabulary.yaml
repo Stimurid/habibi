@@ -9,13 +9,25 @@ providers:
   cursor_auto:     {title: "Cursor · Auto/Composer",     kind: subscription}
   opencode:        {title: "OpenCode MiniMax",           kind: subscription}
   opencode_kimi:   {title: "OpenCode Kimi",              kind: subscription}
+  gemini:          {title: "Gemini CLI (free 1)",      kind: free}
+  gemini_2:        {title: "Gemini CLI (free 2)",      kind: free}
+  gemini_web:      {title: "Gemini WEB",              kind: free}
   openrouter:      {title: "OpenRouter free (тир 4)",    kind: free}
   rdc:             {title: "RDC · Remote Desktop Commander (вызовы)", kind: connector}
   anthropic_api:   {title: "Anthropic API",              kind: gated}
   tyumgu:          {title: "Qwen ТюмГУ",                 kind: gated}
   mai:             {title: "Qwen МАИ",                   kind: gated}
+  gemini:          {title: "Gemini CLI - key 1",          kind: free}
+  gemini_2:        {title: "Gemini CLI - key 2",          kind: free}
+  gemini_web:      {title: "Gemini Web - HYDRA",          kind: free}
   gigachat:        {title: "GigaChat Max",               kind: gated}
   gigachat_ultra:  {title: "GigaChat Ultra",             kind: gated}
+  gemini:          {title: "Gemini CLI · ключ 1",         kind: free}
+  gemini_2:        {title: "Gemini CLI · ключ 2",         kind: free}
+  gemini_web:      {title: "Gemini WEB (chat_dom)",       kind: free}
+  deepseek_web:    {title: "DeepSeek WEB (chat_dom)",     kind: free}
+  qwen_web:        {title: "Qwen WEB (chat_dom)",         kind: free}
+  zai_web:         {title: "Z.ai WEB (chat_dom)",          kind: free}
   ollama:          {title: "Ollama (локальная)",         kind: local}
 # panel/historic spellings that map to a provider id above
 aliases:

@@ -10,9 +10,12 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# This is the pure redaction unit check, not a broker import/integration
+# smoke test. Load the exact adjacent module without importing package
+# __init__ (which eagerly imports requests, Playwright and credential code).
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "login_broker"))
 
-from login_broker.redact import REDACTED, Redactor  # noqa: E402
+from redact import REDACTED, Redactor  # noqa: E402
 
 RESULTS: list[dict] = []
 

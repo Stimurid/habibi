@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,6 +22,10 @@ class Base(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
+        real_collect = watch.collect                       # hermetic: the branch guard would read the real checkout
+        patcher = mock.patch.object(watch, "collect", lambda *a, **kw: real_collect(*a, **{"branch_repo": None, **kw}))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         (self.root / "jobs").mkdir()
         self.write("supervisor.json", {"status": "RUNNING", "pid": 1, "updated_at": at(0.1)})
 
@@ -43,6 +48,7 @@ class Base(unittest.TestCase):
         kw.setdefault("pid_alive", lambda pid: True)
         kw.setdefault("port_open", lambda port: True)
         kw.setdefault("limits", False)
+        kw.setdefault("branch_repo", None)
         return watch.collect(self.root, NOW, **kw)
 
     def kinds(self, summary):

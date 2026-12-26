@@ -56,6 +56,9 @@ ACTIVE_LEASE_STATUSES = {
     "CHECKS_PASSED", "OWNER_REVIEW", "MERGED", "ARCHIVING", "BLOCKED_EXTERNAL",
     "WAITING_OWNER", "EXPIRED_HOLD", "UNKNOWN_REQUIRES_OWNER",
 }
+# Held leases stay visible for reconciliation and recovery.
+SLOT_WORK_STATUSES = ACTIVE_WORK_STATUSES - {"EXPIRED_HOLD"}
+SLOT_LEASE_STATUSES = ACTIVE_LEASE_STATUSES - {"EXPIRED_HOLD"}
 CLOSABLE_WORK_STATUSES = {"MERGED", "CANCELLED_ARCHIVED", "REJECTED", "ARCHIVING"}
 
 POLICY_MODES = {"enforce", "observe", "hold"}
@@ -668,8 +671,8 @@ class BranchManager:
         expires = iso(utc_now() + timedelta(hours=max(1, min(int(expires_hours), 168))))
         with self._transaction() as connection:
             active = connection.execute(
-                f"SELECT COUNT(*) AS n FROM work_orders WHERE status IN ({','.join('?' for _ in ACTIVE_WORK_STATUSES)})",
-                tuple(sorted(ACTIVE_WORK_STATUSES)),
+                f"SELECT COUNT(*) AS n FROM work_orders WHERE status IN ({','.join('?' for _ in SLOT_WORK_STATUSES)})",
+                tuple(sorted(SLOT_WORK_STATUSES)),
             ).fetchone()["n"]
             status = "APPROVED" if int(active) < MAX_ACTIVE_WORK_ORDERS else "QUEUED"
             work_id = self._next_work_id(connection)
@@ -721,8 +724,8 @@ class BranchManager:
             if work["status"] not in {"APPROVED", "QUEUED"}:
                 raise BranchManagerError("WORK_ORDER_NOT_ALLOCATABLE", f"status={work['status']}")
             active = int(connection.execute(
-                f"SELECT COUNT(*) FROM work_orders WHERE status IN ({','.join('?' for _ in ACTIVE_WORK_STATUSES)})",
-                tuple(sorted(ACTIVE_WORK_STATUSES)),
+                f"SELECT COUNT(*) FROM work_orders WHERE status IN ({','.join('?' for _ in SLOT_WORK_STATUSES)})",
+                tuple(sorted(SLOT_WORK_STATUSES)),
             ).fetchone()[0])
             if work["status"] == "QUEUED" and active >= MAX_ACTIVE_WORK_ORDERS:
                 raise BranchManagerError("WORK_ORDER_QUEUED", "all global work-order slots are occupied")
@@ -730,8 +733,8 @@ class BranchManager:
                 raise BranchManagerError("LEASE_ALREADY_EXISTS", work_id)
             for name in repos:
                 count = connection.execute(
-                    f"SELECT COUNT(*) FROM repo_leases WHERE repository=? AND status IN ({','.join('?' for _ in ACTIVE_LEASE_STATUSES)})",
-                    (name, *sorted(ACTIVE_LEASE_STATUSES)),
+                    f"SELECT COUNT(*) FROM repo_leases WHERE repository=? AND status IN ({','.join('?' for _ in SLOT_LEASE_STATUSES)})",
+                    (name, *sorted(SLOT_LEASE_STATUSES)),
                 ).fetchone()[0]
                 if int(count) >= MAX_ACTIVE_REPO_LEASES:
                     raise BranchManagerError("REPOSITORY_SLOT_FULL", name)
@@ -752,15 +755,15 @@ class BranchManager:
             if work["status"] not in {"APPROVED", "QUEUED"}:
                 raise BranchManagerError("WORK_ORDER_NOT_ALLOCATABLE", f"status={work['status']}")
             active = int(connection.execute(
-                f"SELECT COUNT(*) FROM work_orders WHERE status IN ({','.join('?' for _ in ACTIVE_WORK_STATUSES)})",
-                tuple(sorted(ACTIVE_WORK_STATUSES)),
+                f"SELECT COUNT(*) FROM work_orders WHERE status IN ({','.join('?' for _ in SLOT_WORK_STATUSES)})",
+                tuple(sorted(SLOT_WORK_STATUSES)),
             ).fetchone()[0])
             if work["status"] == "QUEUED" and active >= MAX_ACTIVE_WORK_ORDERS:
                 raise BranchManagerError("WORK_ORDER_QUEUED", "all global work-order slots are occupied")
             for name in repos:
                 count = connection.execute(
-                    f"SELECT COUNT(*) FROM repo_leases WHERE repository=? AND status IN ({','.join('?' for _ in ACTIVE_LEASE_STATUSES)})",
-                    (name, *sorted(ACTIVE_LEASE_STATUSES)),
+                    f"SELECT COUNT(*) FROM repo_leases WHERE repository=? AND status IN ({','.join('?' for _ in SLOT_LEASE_STATUSES)})",
+                    (name, *sorted(SLOT_LEASE_STATUSES)),
                 ).fetchone()[0]
                 if int(count) >= MAX_ACTIVE_REPO_LEASES:
                     raise BranchManagerError("REPOSITORY_SLOT_FULL", name)
@@ -1725,10 +1728,10 @@ class BranchManager:
                 return {"ok": True, "work_order": work}
             works = [dict(row) for row in connection.execute("SELECT * FROM work_orders ORDER BY created_at DESC").fetchall()]
             counts = {name: int(connection.execute(
-                f"SELECT COUNT(*) FROM repo_leases WHERE repository=? AND status IN ({','.join('?' for _ in ACTIVE_LEASE_STATUSES)})",
-                (name, *sorted(ACTIVE_LEASE_STATUSES)),
+                f"SELECT COUNT(*) FROM repo_leases WHERE repository=? AND status IN ({','.join('?' for _ in SLOT_LEASE_STATUSES)})",
+                (name, *sorted(SLOT_LEASE_STATUSES)),
             ).fetchone()[0]) for name in self.repositories}
-            active = sum(1 for work in works if work["status"] in ACTIVE_WORK_STATUSES)
+            active = sum(1 for work in works if work["status"] in SLOT_WORK_STATUSES)
         return {"ok": True, "active_work_orders": active,
                 "free_global_slots": max(0, MAX_ACTIVE_WORK_ORDERS - active),
                 "active_repo_leases": counts,

@@ -24,7 +24,8 @@ from typing import Any, Callable
 
 HERE = Path(__file__).resolve().parent
 ROUTING_RULES = HERE / "routing_rules.json"
-STATS_URL = "http://195.19.195.23:8088/queue/stats"
+import tyumgu_endpoint  # noqa: E402
+STATS_URL = tyumgu_endpoint.origin() + "/queue/stats"
 KEY_URI = "secret://llm/tyumgu/queue-token"
 TIMEOUT = 5
 UNKNOWN_BACKOFF = 60

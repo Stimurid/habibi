@@ -32,17 +32,25 @@ from pathlib import Path
 from typing import Any
 
 PROVIDER = "agy"
-# slug -> exact human label agy expects; owner cap 2026-12-19 keeps this to Hydrogen Low/Medium.
+# Owner 2026-12-25 (replaces the 2026-12-19 Hydrogen cap): ONLY Gemini Helium, any level; whatever is asked for is turned into Helium, never refused.
 # Slugs match the hub's safe-model regex ([A-Za-z0-9][A-Za-z0-9/._:+-]{0,99}); agy itself needs the literal label.
-MODEL_ALIAS = {
-    "hydrogen-low": "Gemini Hydrogen (Low)",
-    "hydrogen-medium": "Gemini Hydrogen (Medium)",
-    "Gemini Hydrogen (Low)": "Gemini Hydrogen (Low)",        # accept the literal too, in case a caller already has it
-    "Gemini Hydrogen (Medium)": "Gemini Hydrogen (Medium)",
-}
+LEVELS = {"low": "Low", "medium": "Medium", "high": "High", "xhigh": "XHigh"}
+MODEL_ALIAS = {f"helium-{k}": f"Gemini Helium ({v})" for k, v in LEVELS.items()}
+MODEL_ALIAS.update({label: label for label in list(MODEL_ALIAS.values())})
 ALLOWED_MODELS = tuple(sorted(set(MODEL_ALIAS.values())))
-DEFAULT_MODEL = "Gemini Hydrogen (Medium)"
-DEFAULT_SLUG = "hydrogen-medium"
+DEFAULT_MODEL = "Gemini Helium (Medium)"
+DEFAULT_SLUG = "helium-medium"
+
+
+def resolve_model(raw: str) -> str:
+    """Any requested model -> the literal Helium label. Keeps a level named in the request (xhigh before high), otherwise Medium."""
+    t = re.sub(r"[^a-z]", "", (raw or "").lower())
+    for key in ("xhigh", "high", "low", "medium"):
+        if key in t:
+            return f"Gemini Helium ({LEVELS[key]})"
+    return DEFAULT_MODEL
+
+
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 DEFAULT_ROOT = Path(os.environ.get("AIYE_EXECUTOR_ROOT", r"C:\AI\llm\aiye-executor"))
 MODE_ENV = "AIYE_AGY_MODE"           # override of --mode (accept-edits / auto / plan)
@@ -85,8 +93,12 @@ def sync_mcp_tokens(src: Path = GUI_MCP_TOKENS, dst: Path = CLI_MCP_TOKENS) -> b
 
 
 def default_mode(mode: str) -> str:
-    """audit = plan (read-only CLI mode), code = accept-edits (edits run, shell asks)."""
-    return os.environ.get(MODE_ENV, "").strip() or ("accept-edits" if mode == "code" else "plan")
+    """audit = plan (read-only CLI mode), code = auto (edits AND shell run inside the job's isolated worktree).
+
+    2026-12-24: accept-edits is useless headless: shell needs a prompt that `--print` cannot show, so it is auto-denied even with
+    --dangerously-skip-permissions (probe jx-f26fc260fb19: 22 s, no output, denied_actions=[Bash]); `--mode auto` runs shell (probe: echo ran).
+    Set AIYE_AGY_MODE=accept-edits to get the old edits-only behaviour."""
+    return os.environ.get(MODE_ENV, "").strip() or ("auto" if mode == "code" else "plan")
 
 
 def _json_doc(stdout: str) -> dict[str, Any] | None:
@@ -221,10 +233,7 @@ def main(argv: list[str] | None = None) -> int:
         print("AGY_FAILED class=cli_missing :: agy CLI is not on PATH (winget install Google.AntigravityCLI)", file=sys.stderr)
         return 1
     raw_model = ns.model or DEFAULT_SLUG
-    model = MODEL_ALIAS.get(raw_model, "")
-    if not model:
-        print("AGY_FAILED class=model_blocked :: owner cap 2026-12-19 — только Hydrogen Low/Medium, запрошено: " + raw_model, file=sys.stderr)
-        return 2
+    model = resolve_model(raw_model)      # never refused: anything that is not Helium is run as Helium
     mode_arg = ns.agy_mode or default_mode(ns.mode)
     workspace = Path(ns.workspace).resolve() if ns.workspace else None
     env = os.environ.copy()

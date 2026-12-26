@@ -1,4 +1,5 @@
 import test_support  # noqa: F401  hermetic AIYE_* env; must stay the first import
+import inspect
 import os
 import json
 import tempfile
@@ -34,13 +35,13 @@ class LocalLlmLifecycleTests(unittest.TestCase):
 
     def test_ensure_up_refuses_while_the_ram_is_taken(self):
         with patch.object(ll, "up", return_value=False), patch.object(ll, "free_vram_mib", return_value=11000), \
-                patch.object(ll, "free_ram_mib", return_value=20000), patch.object(ll, "_spawn") as spawn:
-            with self.assertRaisesRegex(ll.LocalLlmError, "RAM busy: 20000 MiB"):
+                patch.object(ll, "free_ram_mib", return_value=12000), patch.object(ll, "_spawn") as spawn:
+            with self.assertRaisesRegex(ll.LocalLlmError, "RAM busy: 12000 MiB"):
                 ll.ensure_up(timeout=0.05, sleep=lambda s: time.sleep(0.06))
         spawn.assert_not_called()
 
     def test_ensure_up_waits_for_ram_to_free_up_then_starts(self):
-        rams = iter([20000, 40000])
+        rams = iter([12000, 40000])
         proc = MagicMock(poll=MagicMock(return_value=None))
         answers = iter([False, False, True])
         with patch.object(ll, "up", side_effect=lambda: next(answers)), patch.object(ll, "free_vram_mib", return_value=11000), \
@@ -199,6 +200,49 @@ class LocalLlmLifecycleTests(unittest.TestCase):
                 self.assertFalse(ll.unload_if_idle(root=self.root))
         stop.assert_not_called()
 
+    def test_the_idle_window_is_a_minute_and_the_worker_polls_every_15_seconds(self):
+        # the hermetic test environment carries no AIYE_LOCAL_LLM_IDLE_SECONDS, so this IS the shipped default
+        self.assertEqual(ll.IDLE_SECONDS, 60.0)
+        self.assertEqual(inspect.signature(ll.idle_worker).parameters["interval"].default, 15.0)
+
+    def test_the_env_key_still_overrides_the_idle_window(self):
+        src = Path(ll.__file__).read_text(encoding="utf-8")
+        ns = {"__name__": "local_llm_idle_probe"}
+        with patch.dict(os.environ, {"AIYE_LOCAL_LLM_IDLE_SECONDS": "123"}):
+            exec(compile(src, ll.__file__, "exec"), ns)
+        self.assertEqual(ns["IDLE_SECONDS"], 123.0)
+
+    def test_the_model_is_unloaded_a_minute_after_the_last_job(self):
+        with patch.object(ll, "up", return_value=True), patch.object(ll, "request_in_flight", return_value=False), \
+                patch.object(ll, "stop", return_value=True) as stop:
+            ll._last_used = time.monotonic() - 61.0
+            events = []
+            self.assertTrue(ll.unload_if_idle(lambda kind, **f: events.append(kind), self.root))
+            stop.assert_called_once()
+            self.assertEqual(events, ["LOCAL_LLM_UNLOADED"])
+
+    def test_the_model_stays_loaded_before_the_minute_is_up(self):
+        with patch.object(ll, "up", return_value=True), patch.object(ll, "request_in_flight", return_value=False), \
+                patch.object(ll, "stop", return_value=True) as stop:
+            ll._last_used = time.monotonic() - 59.0
+            self.assertFalse(ll.unload_if_idle(root=self.root))
+        stop.assert_not_called()
+
+    def test_a_held_lease_blocks_the_unload_after_a_minute(self):
+        with patch.object(ll, "up", return_value=True), patch.object(ll, "request_in_flight", return_value=False), \
+                patch.object(ll, "stop", return_value=True) as stop:
+            with ll.lease(self.root, "jx-2"):
+                ll._last_used = time.monotonic() - 120.0
+                self.assertFalse(ll.unload_if_idle(root=self.root))
+        stop.assert_not_called()
+
+    def test_a_request_in_flight_blocks_the_unload_after_a_minute(self):
+        with patch.object(ll, "up", return_value=True), patch.object(ll, "request_in_flight", return_value=True), \
+                patch.object(ll, "stop", return_value=True) as stop:
+            ll._last_used = time.monotonic() - 120.0
+            self.assertFalse(ll.unload_if_idle(root=self.root))
+        stop.assert_not_called()
+
     def test_autostart_off_disables_the_unload_and_keeps_the_endpoint_probed(self):
         with patch.dict(os.environ, {"AIYE_LOCAL_LLM_AUTOSTART": "off"}), patch.object(ll, "up", return_value=True), \
                 patch.object(ll, "IDLE_SECONDS", 0.0):
@@ -212,6 +256,23 @@ class LocalLlmLifecycleTests(unittest.TestCase):
         t.start()
         stop.set()
         t.join(2)
+        self.assertFalse(t.is_alive())
+
+    def test_the_idle_worker_unloads_the_model_once_the_window_has_passed(self):
+        stop = threading.Event()
+        events = []
+        # touch() is neutralised: the worker touches the clock once at its start, which would reset the idle window
+        with patch.object(ll, "touch", lambda: None), patch.object(ll, "up", return_value=True), \
+                patch.object(ll, "request_in_flight", return_value=False), patch.object(ll, "stop", return_value=True):
+            ll._last_used = time.monotonic() - 61.0
+            t = threading.Thread(target=ll.idle_worker, args=(self.root, stop, lambda kind, **f: events.append(kind), 0.05))
+            t.start()
+            deadline = time.time() + 5
+            while "LOCAL_LLM_UNLOADED" not in events and time.time() < deadline:
+                time.sleep(0.05)
+            stop.set()
+            t.join(2)
+        self.assertIn("LOCAL_LLM_UNLOADED", events)
         self.assertFalse(t.is_alive())
 
 

@@ -23,12 +23,16 @@ class EligibilityTests(unittest.TestCase):
         self.assertTrue(direct.eligible("anthropic", "audit", {"kind": "reasoning", "direct": True}))
         self.assertTrue(direct.eligible("mai", "audit", {"kind": "classification"}))
         self.assertTrue(direct.eligible("mai", "audit", {"kind": "reasoning", "role": "analyze"}))
+        self.assertTrue(direct.eligible("mai", "audit", {"kind": "reasoning", "role": "analyze",
+                                                        "project_target": " Chiron-Didakt "}))
 
     def test_anything_that_needs_files_tools_or_context_does_not(self):
         self.assertFalse(direct.eligible("anthropic", "audit", {"kind": "reasoning"}))                      # not asked, not a classification
         self.assertFalse(direct.eligible("tyumgu", "code", {"kind": "classification"}))                     # edits need the CLI
         self.assertFalse(direct.eligible("tyumgu", "audit", {"kind": "classification", "repo": "C:\r"}))   # a repository to read
         self.assertFalse(direct.eligible("tyumgu", "audit", {"kind": "classification", "project_target": "HYDRA"}))
+        self.assertFalse(direct.eligible("mai", "audit", {"kind": "reasoning", "role": "analyze",
+                                                         "project_target": "Other"}))
         self.assertFalse(direct.eligible("tyumgu", "audit", {"kind": "classification", "direct": False}))   # the caller opted out
         self.assertFalse(direct.eligible("opencode", "audit", {"kind": "classification", "direct": True}))  # MiniMax stays on the CLI
         self.assertFalse(direct.eligible("anthropic", "audit", {"direct": True}, prompt_chars=direct.MAX_PROMPT_CHARS + 1))

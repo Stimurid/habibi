@@ -26,7 +26,7 @@ class RunRequest:
 
     `profile` или (`override_model` + `tier`) — one of two addressing modes.
     Если `override_model` задан — profiles.json не читается, нужен прямой
-    litellm model string (e.g. "ollama/qwen3.5:9b") + base_url + api_key_uri.
+    litellm model string (e.g. "ollama/some-local-model") + base_url + api_key_uri.
     """
 
     # addressing — exactly one of: profile, provider, override_model

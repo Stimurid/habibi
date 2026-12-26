@@ -66,6 +66,15 @@ class RuleTests(unittest.TestCase):
         self.assertFalse(self.prov(d, "codex2")["ok"])
         self.assertIn("reset in", self.prov(d, "codex2")["reason"])
 
+    def test_short_window_alone_does_not_burn_the_weekly_quota(self):
+        # owner 2026-12-25: MiniMax 5 h window qualified (reset in 0.8 h) while its weekly window resets in 5 days: the short one refills, only the weekly expires
+        mm = {"provider": "opencode", "health": [], "windows": [win(300, 0.39, None, "2026-11-21T20:30:00+00:00"), win(10080, 0.22, None, "2026-11-26T20:02:09+00:00")]}
+        d = decide(snap(limits=[mm]))
+        p = self.prov(d, "opencode")
+        self.assertFalse(p["ok"])
+        self.assertIn("longest window", p["reason"])
+        self.assertIsNone(d["start"])
+
     def test_five_hour_window_needs_reset_within_6h(self):
         far = win(300, 0.0, None, "2026-11-22T03:00:00+00:00")        # 7.3 h away
         d = decide(snap(limits=[{"provider": "codex2", "health": [], "windows": [far]}]))
@@ -99,7 +108,7 @@ class RuleTests(unittest.TestCase):
         ok_win = win(300, 0.0, None, "2026-11-21T23:00:00+00:00")
         d = decide(snap(limits=[{"provider": "codex2", "health": [], "windows": [ok_win, near_wall]}]))
         self.assertFalse(self.prov(d, "codex2")["ok"])
-        self.assertIn("wall", self.prov(d, "codex2")["reason"])
+        self.assertTrue("wall" in self.prov(d, "codex2")["reason"] or "longest window" in self.prov(d, "codex2")["reason"])
 
     def test_owner_queue_or_running_on_provider_blocks_it(self):
         d = decide(snap(queued=[{"agent": "codex", "client": "chatgpt"}]))
@@ -142,7 +151,7 @@ class RuleTests(unittest.TestCase):
 
     def test_picks_provider_with_most_headroom(self):
         d = decide()
-        self.assertEqual(d["start"]["provider"], "codex2")   # 0.93 > opencode 0.917 > codex 0.889
+        self.assertEqual(d["start"]["provider"], "codex")   # since 2026-12-25 codex2 and opencode (weekly reset in days) no longer qualify by their 5 h window; codex weekly does
 
 
 class ShippedConfigTests(unittest.TestCase):

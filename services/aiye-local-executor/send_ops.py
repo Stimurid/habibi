@@ -115,6 +115,19 @@ def save(root: Path, rec: dict[str, Any]) -> None:
             pass
 
 
+def release_refused(root: Path, key: str, delivery: str) -> bool:
+    """Retire only the observed delivery, never a newer concurrent claim."""
+    lock = _acquire_key_lock(root, key)
+    try:
+        current = load(root, key)
+        if not current or not delivery or current.get("delivery_id") != delivery:
+            return False
+        drop(root, key)
+        return not load(root, key)
+    finally:
+        lock.rmdir()
+
+
 def drop(root: Path, key: str) -> None:
     """Forget the operation (only when the queue refused it: it never started)."""
     if not key:

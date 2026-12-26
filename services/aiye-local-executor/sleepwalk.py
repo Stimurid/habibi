@@ -4,7 +4,7 @@ The hub itself starts a run of unfinished project work when a provider's limit w
 One more cycle of the supervisor's evolution worker (see `executor.evolution_worker`), not a separate daemon.
 
 Rule (owner's wording, do not change without the owner):
- (1) in a window of the provider: usable - max(used_fraction, forecast_fraction) >= 0.25 and resets_at within 24 h (5-hour windows: 6 h);
+ (1) in a window of the provider (and, if it has several, in its LONGEST window too, 2026-12-25): usable - max(used_fraction, forecast_fraction) >= 0.25 and resets_at within 24 h (5-hour windows: 6 h);
  (2) no owner job queued/running for that provider; a sleepwalk run has the lowest urgency ("whenever");
  (3) the provider is not behind a closed gate and not stopped by the owner (blocked.json); a paid API never;
  (4) the window reserve is never touched (usable already excludes it; the guard below also keeps the provider's OTHER windows from hitting a wall);
@@ -146,7 +146,7 @@ def window_check(w: dict[str, Any], now: float, cfg: dict[str, Any]) -> dict[str
     age = w.get("observed_age_minutes")
     out = {"window": w.get("window_label") or minutes, "used": round(used, 4), "forecast": fc, "usable": round(usable, 4),
            "headroom": round(headroom, 4), "hours_to_reset": None if hours_left is None else round(hours_left, 2),
-           "horizon_h": horizon_h, "age_min": age, "unlimited": bool(w.get("unlimited"))}
+           "horizon_h": horizon_h, "age_min": age, "unlimited": bool(w.get("unlimited")), "minutes": minutes}
     if w.get("unlimited"):
         return {**out, "fresh": False, "qualifies": False, "why": "unlimited plan: not a capacity that expires"}
     if hours_left is None or hours_left <= 0:
@@ -184,6 +184,11 @@ def provider_check(row: dict[str, Any], agent: str, now: float, cfg: dict[str, A
     good = [w for w in wins if w["qualifies"]]
     if not good:
         return {**res, "reason": "no window qualifies: " + "; ".join(f"{w['window']}: {w['why']}" for w in wins)}
+    # 2026-12-25 (owner): a short window refills every few hours, only the LONGEST window really expires. Without the longest window
+    # qualifying too, a "5 h" headroom was burning the provider's weekly quota (MiniMax 2% -> 18% in a day).
+    longest = max(wins, key=lambda w: w.get("minutes") or 0)
+    if len(wins) > 1 and (longest.get("minutes") or 0) > 0 and not longest["qualifies"]:
+        return {**res, "reason": f"longest window {longest['window']} does not qualify: {longest['why']}"}
     walls = [w for w in wins if w.get("fresh") and not w["qualifies"] and w["headroom"] < cfg["guard_headroom"]]
     if walls:
         return {**res, "reason": "another window near a wall: " + "; ".join(f"{w['window']}: headroom {w['headroom']}" for w in walls)}

@@ -38,13 +38,13 @@ WATCHDOG_EXTRA_S = 5          # a worker still busy this long after CALL_TIMEOUT
 HANDSHAKE_TIMEOUT = 3.0
 CONNECT_TIMEOUT = 0.5
 MAX_FRAME = 64 * 1024 * 1024
-SLOTS = int(os.environ.get("AIYE_WARM_SLOTS") or 3)
-MAX_AGE_S = 1800              # idle worker older than this (+ jitter) restarts: module-level caches never live long
+SLOTS = int(os.environ.get("AIYE_WARM_SLOTS") or 5)   # 2026-12-20: 3 was the observed peak concurrency; a 4th call fell to a fresh process
+MAX_AGE_S = 24 * 3600         # idle worker older than this (+ jitter) restarts (was 30 min, owner 2026-12-26: a changed source already restarts it via CODE_CHECK_EVERY_S)
 PING_EVERY_S = 20
 CODE_CHECK_EVERY_S = 2.0
 DEFAULT_PYTHON = Path(r"C:\AI\llm\.venv\Scripts\python.exe")   # the facade's runtime (mcp, mcp_server deps)
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # subprocess.CREATE_NO_WINDOW; subprocess itself is imported lazily (client start-up is on every call)
-CALLER_ENV = ("AIYE_CALLER_PROJECT", "AIYE_CALLER_LABEL", "AIYE_CALLER_CHAT", "AIYE_CALLER_CHANNEL")
+CALLER_ENV = ("AIYE_CALLER_PROJECT", "AIYE_CALLER_LABEL", "AIYE_CALLER_CHAT", "AIYE_CALLER_CHANNEL", "AIYE_CALLER_SESSIONHASH")
 
 
 # --------------------------------------------------------------------------- framing / files
@@ -174,9 +174,13 @@ def call(root: Path, cmd: dict, t0: float) -> dict | None:
             s.close()
             continue
         try:
-            s.settimeout(max(1.0, CALL_TIMEOUT - (time.time() - t0)))
+            import answer_budget          # 2026-12-20: the facade answers by itself at the budget (8 s receipts / 14 s others); the worker goes on
+            budget = answer_budget.budget_s(cmd)
+            s.settimeout(max(1.0, min(CALL_TIMEOUT, budget) - (time.time() - t0)))
             return recv_frame(s)["out"]
         except socket.timeout:
+            if time.time() - t0 < CALL_TIMEOUT - 1:
+                return answer_budget.late_answer(cmd, time.time() - t0)
             return {"ok": False, "error": f"hub call exceeded {CALL_TIMEOUT}s; use executor_status/report to follow long jobs"}
         except (OSError, EOFError, ValueError, KeyError):
             return {"ok": False, "error": "warm hub worker was lost while running this call", "status": "UNCERTAIN",

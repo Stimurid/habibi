@@ -318,6 +318,35 @@ class AmbientEnvironmentTests(unittest.TestCase):
         self.assertNotIn("AGENTS-SPAWN refused", proc.stdout + proc.stderr)
 
 
+class IsolatedSourcesTests(unittest.TestCase):
+    """The budget ledger and the local provider sources belong to the owner's machine, not to the suite.
+
+    They are read through env vars that are not named AIYE_*, so the prefix scrub cannot reach them.
+    Left pointing at the live machine, the suite inherits two failures that have nothing to do with the
+    code under test: a submit is refused when the owner's reserve is spent (BUDGET_RESERVE_EXHAUSTED),
+    and every claude assessment walks all local transcripts (~30 s), which pushes a module past the
+    300 s module timeout.
+    """
+
+    def test_the_isolated_sources_are_in_the_environment(self):
+        for key, value in ts.ISOLATED_SOURCES.items():
+            self.assertEqual(os.environ.get(key), value, key)
+
+    def test_the_hub_reads_the_isolated_ledger_and_the_isolated_sources(self):
+        import executor as ex
+        root = str(ts._ISOLATED_ROOT)
+        for path, what in ((ex.budget.BUDGET_DIR, "budget ledger"),
+                           (ex.collectors.CLAUDE_PROJECTS, "claude transcripts"),
+                           (ex.collectors.CODEX_SESSIONS, "codex sessions"),
+                           (ex.collectors.CODEX2_SESSIONS, "codex2 sessions")):
+            self.assertTrue(str(path).startswith(root), f"{what}: {path}")
+
+    def test_the_live_ledger_and_the_live_transcripts_are_not_read(self):
+        import executor as ex
+        self.assertNotEqual(str(ex.budget.BUDGET_DIR), r"C:\AI\llm\budget")
+        self.assertNotEqual(str(ex.collectors.CLAUDE_PROJECTS), str(Path.home() / ".claude" / "projects"))
+
+
 class GuardCheckerTests(unittest.TestCase):
     """The static guard itself: it must catch what it claims to catch."""
 

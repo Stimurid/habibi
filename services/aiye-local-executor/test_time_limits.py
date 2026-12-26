@@ -57,10 +57,18 @@ class TimeLimitConfigTests(unittest.TestCase):
             self.assertEqual(ex.time_floor("opencode", "code", {}), 0)
 
     def test_idle_limit_only_for_the_configured_agent(self):
-        self.assertEqual(ex.idle_limit({"agent": "opencode"}), 600.0)
+        # owner 2026-12-22 (K12): the blind 600 s window is gone; the window is 1800 s and the kill needs
+        # a live-work signal (no log growth AND no CPU progress), not a timer.
+        self.assertEqual(ex.idle_limit({"agent": "opencode"}), 1800.0)
         self.assertEqual(ex.idle_limit({"agent": "claude"}), 0.0)
         with patch.dict(os.environ, {"AIYE_IDLE_KILL": "off"}):
             self.assertEqual(ex.idle_limit({"agent": "opencode"}), 0.0)
+
+    def test_a_job_can_opt_out_of_the_idle_kill(self):
+        self.assertEqual(ex.idle_limit({"agent": "opencode", "idle_kill": False}), 0.0)
+        self.assertEqual(ex.idle_limit({"agent": "opencode", "idle_kill": True}), 1800.0)
+        with patch.dict(os.environ, {"AIYE_IDLE_KILL": "off"}):
+            self.assertEqual(ex.idle_limit({"agent": "opencode", "idle_kill": True}), 0.0)
 
     def test_the_ceiling_allows_four_hours(self):
         self.assertEqual(ex.MAX_SECONDS, 14400)

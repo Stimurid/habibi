@@ -321,7 +321,7 @@ def read_status(root: Path) -> dict[str, Any]:
 
 HEALTH_TEXT = {
     "location": ("Google не принимает регион выхода", "Gemini API ответил «User location is not supported»: выход в интернет с этой машины Google считает неподдерживаемым регионом; ключ и квота ни при чём"),
-    "limit": ("бесплатная квота ключа исчерпана", "Gemini API ответил RESOURCE_EXHAUSTED/429 на этом ключе"),
+    "limit": ("квота", "Gemini API ответил RESOURCE_EXHAUSTED/429 на этом ключе"),
     "auth": ("ключ отклонён", "Gemini API не принял ключ (API_KEY_INVALID / PERMISSION_DENIED)"),
     "overloaded": ("модель перегружена (503)", "Gemini API ответил 503/UNAVAILABLE: нагрузка на стороне Google"),
     "model_missing": ("модель недоступна", "Gemini API ответил 404: модель снята или недоступна новым пользователям"),

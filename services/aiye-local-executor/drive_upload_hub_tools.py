@@ -29,7 +29,7 @@ def start(root: Path, source_path: str, destination_folder_id: str, expected_sha
         return {"ok": False, "error_code": "BAD_FOLDER_ID", "next_action": "pass the Drive folder id (or ROOT)"}
     op = "up-" + uuid.uuid4().hex[:10]
     out = _dir(root) / f"{op}.json"
-    cmd = [sys.executable, "-I", str(SCRIPT), source_path, destination_folder_id]
+    cmd = [sys.executable, str(SCRIPT), source_path, destination_folder_id]
     for flag, val in (("--sha256", expected_sha256), ("--mime", mime_type), ("--name", name)):
         if val:
             cmd += [flag, val]

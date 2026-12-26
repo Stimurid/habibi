@@ -105,7 +105,7 @@ def test_only_exhausted_candidate_writes_refusal(route_env, monkeypatch):
 
 
 @pytest.mark.parametrize("model,url,key", [
-    ("openai/qwen3.8", "http://195.19.195.23:8088/v1", "tyumgu"),
+    ("openai/qwen3.8", "http://192.0.2.50:8088/v1", "tyumgu"),
     ("gigachat/GigaChat-2-Max", None, "gigachat"),
     ("gigachat/GigaChat-3-Ultra", None, "gigachat_ultra"),
     ("anthropic/claude-sonnet-5-5", "https://api.anthropic.com", "anthropic_api"),
@@ -193,7 +193,7 @@ def test_exception_diagnostic_never_includes_message(exc, expected):
 def test_kill_switch_ignores_model_endpoint_gate_mismatch(route_env, isolated_gates, monkeypatch):
     for gate in ("tyumgu", "gigachat"):
         isolated_gates.open_gate(gate, 1, "hermetic test", "pytest")
-    req = dict(override_model="gigachat/GigaChat-2-Max", override_base_url="http://195.19.195.23:8088/v1",
+    req = dict(override_model="gigachat/GigaChat-2-Max", override_base_url="http://192.0.2.50:8088/v1",
                prompt="hello", max_output_tokens=8, timeout_seconds=3)
     monkeypatch.setattr(budget, "assess", lambda key: pytest.fail("ledger read"))
     monkeypatch.setattr(core.litellm, "completion", lambda **kwargs: pytest.fail("provider called"))
@@ -220,7 +220,7 @@ def test_run_record_keeps_requested_provenance(route_env, isolated_gates, monkey
     if profile_run:
         req = RunRequest(profile="chain", prompt="hello", max_output_tokens=8, timeout_seconds=3, **extra)
     else:
-        req = RunRequest(override_model="ollama/qwen3.5:9b", override_base_url="http://127.0.0.1:11434/v1",
+        req = RunRequest(override_model="ollama/some-local-model", override_base_url="http://127.0.0.1:11434/v1",
                          override_api_key_secret_uri="ollama", prompt="hello", max_output_tokens=8,
                          timeout_seconds=3, **extra)
     monkeypatch.setenv("AIYE_HTTP_BUDGET_ROUTING", "off")

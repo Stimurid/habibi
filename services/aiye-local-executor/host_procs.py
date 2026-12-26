@@ -20,7 +20,7 @@ and the control files stop.req / deadline. It survives a hub restart.
 
 Same rules as host_exec: same guard (dir_guard ONE_PROJECT_ONE_DIR, also applied to text sent over stdin), same host
 availability (_full_host: kill switch host-relay-full.off, "full": false), audited (no stdin text and no output in the audit:
-only lengths). Limits: ttl 2 h by default (<= 6 h, extendable up to 24 h total), 4 concurrent processes, 5 MB of output kept.
+only lengths). Limits: ttl 6 h by default (<= 6 h, extendable up to 24 h total), 32 concurrent processes, 5 MB of output kept.
 Finished processes are removed 2 h after the end by gc() (called by every tool and by the supervisor loop).
 
 Admission is separate from execution (ГИМ-46, 2026-12-18). Four long chat runs waiting for the GPU used to hold all four places, so
@@ -58,7 +58,7 @@ DIAG_MAX_TTL = 900
 DEFAULT_QUEUE_WAIT = 1800
 MAX_QUEUE_WAIT = 21600
 LOCK_STALE_S = 120
-DEFAULT_TTL = 7200
+DEFAULT_TTL = 21600
 MAX_TTL = 21600
 MAX_TOTAL_LIFETIME = 86400
 MAX_OUT_BYTES = 5_000_000
@@ -329,6 +329,14 @@ def _hr():
     return hr
 
 
+def _caller_block() -> dict[str, str]:
+    """Which ChatGPT chat started this process (the facade puts it into the environment of the call): chat_follow wakes that chat when the
+    process ends, so a chat that was cut off ("You stopped") or lost its exec runtime still gets the result in its next turn (bug-01MAAV0XNW)."""
+    out = {k: str(os.environ.get(e) or "")[:200] for k, e in (("chat", "AIYE_CALLER_CHAT"), ("session", "AIYE_CALLER_SESSIONHASH"),
+                                                                  ("label", "AIYE_CALLER_LABEL"))}
+    return {k: v for k, v in out.items() if v}
+
+
 def proc_start(host: str, command: str, cwd: str = "", interactive: bool = False, ttl_s: int = DEFAULT_TTL,
                lane: str = "work", queue: bool = True, queue_wait_s: int = DEFAULT_QUEUE_WAIT) -> dict[str, Any]:
     hr = _hr()
@@ -393,7 +401,7 @@ def proc_start(host: str, command: str, cwd: str = "", interactive: bool = False
             _jwrite(d / "meta.json", {"proc_id": proc_id, "host": host, "command": command, "cwd": cwd, "interactive": bool(interactive),
                                       "argv": argv, "started": now, "deadline": now + ttl, "ttl_s": ttl, "lane": lane,
                                       "queued_at": now, "queue_deadline": now + qwait,
-                                      "client": os.environ.get("AIYE_CLIENT", "chat")})
+                                      "client": os.environ.get("AIYE_CLIENT", "chat"), "caller": _caller_block()})
             (d / "deadline").write_text(str(now + ttl), encoding="utf-8")
             (d / "out.log").write_bytes(b"")
             if not has_room:

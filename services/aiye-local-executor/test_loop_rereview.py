@@ -80,6 +80,18 @@ class ReReviewTests(unittest.TestCase):
         loop_adapters.review_terminal(self.root, jid, spec, "SUCCEEDED", self.submit,
                                       lambda *a, **kw: None)
 
+    def test_rework_keeps_author_scope_and_disabled_bulk_tests(self):
+        self.put(self.root / "jobs" / self.author / "spec.json",
+                 {"agent":"codex","ref":"HEAD","path_scope":["test_swarm_review_wait.py"]})
+        self.answer(self.first,"test_swarm_review_wait.py:20 misses author exclusion.\nREVIEW_VERDICT: FAIL\n")
+        with patch.dict(os.environ, {"AIYE_LOOPS":"on"}):
+            self.terminal(self.first,self.spec)
+        fix,review=self.submitted
+        self.assertFalse(fix["run_tests"])
+        self.assertEqual(fix["path_scope"],["test_swarm_review_wait.py"])
+        self.assertNotIn("path_scope",review)
+        self.assertFalse(review["needs_tests_pass"])
+
     def test_rework_prompt_keeps_original_review_and_findings(self):
         self.answer(self.first, "src/parser.py:20 rejects empty input.\nREVIEW_VERDICT: FAIL\n")
         with patch.dict(os.environ, {"AIYE_LOOPS": "on"}):

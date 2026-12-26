@@ -6,7 +6,11 @@
       "C:\\projects",
       "C:\\AI\\llm\\logs",
       "D:\\AI",
-      "C:\\Users\\<user>\\.openclaw\\hestia-body\\PROJECTA_STATE"
+      "C:\\Users\\<user>\\.openclaw\\hestia-body",
+      "C:\\Users\\<user>\\.openclaw\\workspace",
+      "C:\\Users\\<user>\\.openclaw\\workspace-arena",
+      "C:\\Users\\<user>\\.openclaw\\workspace-indago",
+      "C:\\Users\\<user>\\.openclaw\\workspace-socrates"
     ],
     "run": {
       "services": "Get-Service tailscale,sshd | Format-Table -Auto | Out-String",

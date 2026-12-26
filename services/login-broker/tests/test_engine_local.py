@@ -92,7 +92,7 @@ def main() -> int:
         missing = broker.open_authenticated(f"http://localhost:{port}/login", action="read")
         check(
             "no_credentials_message",
-            missing.get("status") == "no_credentials" and "cmdkey" in (missing.get("message") or ""),
+            missing.get("status") == "no_credentials" and "login_broker store" in (missing.get("message") or ""),
             {k: missing.get(k) for k in ("status", "message")},
         )
 

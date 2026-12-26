@@ -130,7 +130,7 @@ def invalid_review(text: str) -> bool:
         statement = body[file_line.end():].partition("\n")[0].lstrip(" :;,-")
         describes_code = re.search(
             r"\b(?:rejects?|accepts?|handles?|returns?|raises?|fails?|passes?|breaks?|"
-            r"omits?|ignores?|allows?|checks?|parses?|changes?|changed|works?|correct|"
+            r"omits?|miss(?:es)?|ignores?|allows?|checks?|parses?|changes?|changed|works?|correct|"
             r"incorrect|missing|defect|bug|regression|error|wrong|unhandled|"
             r"неверн\w*|ошибк\w*|сломан\w*|отсутств\w*)\b", statement, re.I)
         return not (describes_code and len(re.findall(r"\b\w+\b", statement)) >= 2)
@@ -161,25 +161,30 @@ def categorize(text: str) -> list[str]:
     return found or ["other"]
 
 
+def _verdict_and_categories(log: bytes) -> tuple[Any, list[str]]:
+    text = log.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")[-6000:]
+    verdict = parse_verdict(text)
+    return verdict, categorize(text) if verdict == "rework" else []
+
+
 def review_verdicts(root: Path) -> dict[str, dict[str, Any]]:
     """author job id -> {"verdict": accepted|rework, "reviewer_job": ..., "reviewer": agent/model} from every finished review job that followed it
     (the latest review wins)."""
-    import json
+    import json_cache
     out: dict[str, dict[str, Any]] = {}
     for folder in sorted((Path(root) / "jobs").glob("jx-*")):
         try:
-            spec = json.loads((folder / "spec.json").read_text(encoding="utf-8-sig"))
-            status = json.loads((folder / "status.json").read_text(encoding="utf-8-sig"))
+            spec = json_cache.read(folder / "spec.json")
+            status = json_cache.read(folder / "status.json")
         except (OSError, ValueError):
             continue
         if spec.get("role") != "review" or not spec.get("after") or status.get("state") != "SUCCEEDED":
             continue
         try:
-            text = (folder / "stdout.log").read_text(encoding="utf-8", errors="replace")[-6000:]
+            verdict, categories = json_cache.derived(folder / "stdout.log", "review-verdict", _verdict_and_categories)
         except OSError:
             continue
-        verdict = parse_verdict(text)
         if verdict:
             out[spec["after"]] = {"verdict": verdict, "reviewer_job": spec["job_id"], "reviewer": f"{spec['agent']}/{spec.get('model') or 'default'}",
-                                  "categories": categorize(text) if verdict == "rework" else []}
+                                  "categories": categories}
     return out

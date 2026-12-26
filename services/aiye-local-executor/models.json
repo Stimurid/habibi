@@ -13,14 +13,17 @@
     "mai": {"cheap": "mai/qwen3.8-flash-next", "standard": "mai/qwen3.8-27b", "premium": "mai/qwen3.8-27b"},
     "local": {"cheap": "local/qwen4-35b-a3b", "standard": "local/qwen4-35b-a3b", "premium": "local/qwen4-35b-a3b"},
     "gemini_web": {"cheap": "gemini-web/gemini", "standard": "gemini-web/gemini", "premium": "gemini-web/gemini"},
+    "deepseek_web": {"cheap": "deepseek-web/deepseek", "standard": "deepseek-web/deepseek", "premium": "deepseek-web/deepseek"},
+    "qwen_web": {"cheap": "qwen-web/qwen", "standard": "qwen-web/qwen", "premium": "qwen-web/qwen"},
+    "zai_web": {"cheap": "zai-web/glm", "standard": "zai-web/glm", "premium": "zai-web/glm"},
     "anthropic": {"cheap": "anthropic/claude-sonnet-5-5", "standard": "anthropic/claude-sonnet-5-5", "premium": "anthropic/claude-sonnet-5-5"},
-    "openrouter": {"cheap": "openrouter/nvidia/nemotron-3.5-lightning:free", "standard": "openrouter/nvidia/nemotron-3.5-super-vl:free", "premium": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"},
+    "openrouter": {"cheap": "openrouter/nvidia/nemotron-3.5-lightning:free", "standard": "openrouter/nvidia/nemotron-3.5-super-vl:free", "premium": "openrouter/prime-intellect/intellect-4:free"},
     "agy": {"cheap": "hydrogen-low", "standard": "hydrogen-medium", "premium": "hydrogen-medium"}
   },
   "time_limits": {
-    "_note": "Owner 2026-12-02. floor_seconds: a job of this agent and mode never gets a shorter wall-clock limit than this (a caller's smaller number is raised; max_seconds_requested keeps what was asked). Measured on 1401 MiniMax jobs: code at 900 s = 25% ok / 53% timeout, 50% ok at 1-2 h. idle_seconds: kill a job that wrote NOTHING to its logs for this long (a hung connection) instead of waiting out the wall clock; 0/absent = off. Kill switches AIYE_TIME_FLOORS=off, AIYE_IDLE_KILL=off.",
+    "_note": "Owner 2026-12-02. floor_seconds: a job of this agent and mode never gets a shorter wall-clock limit than this (a caller's smaller number is raised; max_seconds_requested keeps what was asked). Measured on 1401 MiniMax jobs: code at 900 s = 25% ok / 53% timeout, 50% ok at 1-2 h. idle_seconds: kill a job that wrote NOTHING to its logs AND burned no CPU in its process tree for this long (a hung connection) instead of waiting out the wall clock; 0/absent = off. Owner 2026-12-22 (K12): the kill is by live-work signal, not a blind timer, and the window was raised 600 -> 1800 s. Kill switches AIYE_TIME_FLOORS=off, AIYE_IDLE_KILL=off, per-job idle_kill=false.",
     "floor_seconds": {"opencode": {"code": 10800}},
-    "idle_seconds": {"opencode": 600}
+    "idle_seconds": {"opencode": 1800}
   },
   "catalog_fallbacks": {
     "_note": "provider_catalog.py: when a tier model is dead (absent from the daily /v1/models snapshot, or rejected as unknown), the first LIVE entry here replaces it WITHIN THE SAME PROVIDER; with none live the best other chat model is picked by size. A new model is never put on a rung automatically: edit the tiers above.",
@@ -38,14 +41,17 @@
     "cursor": {"tier": "standard", "models": ["auto", "composer-2.5", "claude-sonnet-5-thinking-high"], "why": "The Cursor Auto pool, Composer and Sonnet may code; Opus 5.5 is reserved for review and analysis."},
     "opencode": {"tier": "premium", "models": ["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3", "local/qwen4-35b-a3b"], "why": "Current MiniMax ladder has no owner-designated top model. local/qwen4-35b-a3b = llama.cpp on AORUS (owner 2026-11-24 trial); explicit model only, never auto-routed."},
     "gemini_web": {"tier": "cheap", "models": [], "why": "Gemini web chat (owner 2026-12-14): answer-only text through chat_dom, never an author of code or edits."},
+    "deepseek_web": {"tier": "cheap", "models": [], "why": "DeepSeek web chat (owner 2026-12-22): answer-only text through chat_dom, explicit --agent only, never an author of code or edits."},
+    "qwen_web": {"tier": "cheap", "models": [], "why": "Qwen web chat (owner 2026-12-22): answer-only text through chat_dom, explicit --agent only, never an author of code or edits."},
+    "zai_web": {"tier": "cheap", "models": [], "why": "Z.ai web chat (owner 2026-12-23): answer-only text through chat_dom, explicit --agent only, never an author of code or edits."},
     "gemini": {"tier": "premium", "models": ["gemini-3.5-flash-lite", "gemini-3.5-flash"], "why": "Gemini CLI on the free AI Studio key (owner 2026-12-08): sampled every 3rd eligible job and a late candidate of the code/reasoning/classification rules since owner 2026-12-09 (before that: explicit agent only). flash-lite is the one that answers reliably on the free tier; flash often returns 503 (high demand). No paid fallback."},
     "kimi": {"tier": "premium", "models": ["kimi-code/k3", "kimi-code/kimi-for-coding"], "why": "Kimi Code subscription (Kimi Pro): K2.8 Preview is the default coding model, k3 the secondary; no owner-designated top model."},
     "tyumgu": {"tier": "premium", "models": ["tyumgu/qwen3.8-27b-w4a16-awq"], "why": "Current TyumGU model is under the coding ceiling."},
     "mai": {"tier": "premium", "models": ["mai/qwen3.8-flash-next", "mai/qwen3.8-27b"], "why": "Code authoring on MAI is a sampled experiment; the DeepSeek models are explicit-model or fallback only. Qwen3.5-122B-A10B and qwen3.6-35b-a3b left the proxy before 2026-11-24."},
     "local": {"tier": "premium", "models": ["local/qwen4-35b-a3b"], "why": "Local llama.cpp provider: one model, two 64k slots after owner benchmark 2026-12-16; what it may be given is set by routing_rules sampling and the corridor notes, not here."},
     "anthropic": {"tier": "premium", "models": ["anthropic/claude-sonnet-5-5"], "why": "The API exposes only the permitted Sonnet model."},
-    "openrouter": {"tier": "premium", "models": ["openrouter/nvidia/nemotron-3.5-lightning:free", "openrouter/nvidia/nemotron-3.5-super-vl:free", "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"], "why": "Current free models are under the owner-designated top boundary."},
-    "agy": {"tier": "standard", "models": ["hydrogen-low", "hydrogen-medium"], "why": "Owner 2026-12-19: Antigravity CLI подписка — только Hydrogen Low/Medium, иначе сожрёт квоту и отвалится. Neon/Carbon/Helium и High/XHigh запрещены. Slug'и мапятся в агентские метки 'Gemini Hydrogen (Low)/(Medium)' в agy_run.MODEL_ALIAS."}
+    "openrouter": {"tier": "premium", "models": ["openrouter/nvidia/nemotron-3.5-lightning:free", "openrouter/nvidia/nemotron-3.5-super-vl:free", "openrouter/prime-intellect/intellect-4:free"], "why": "Current free models are under the owner-designated top boundary."},
+    "agy": {"tier": "standard", "models": ["helium-low", "helium-medium", "helium-high", "helium-xhigh"], "why": "Owner 2026-12-25: Antigravity CLI — только Gemini Helium (любой уровень); любая другая модель в запросе молча превращается в Helium, без отказов (agy_run.resolve_model). Раньше, с 2026-12-19, было Hydrogen Low/Medium."}
   },
   "coding_floor": {
     "claude": {"below": ["haiku"], "raise_to": "sonnet", "raise_to_tier": "standard",
@@ -72,6 +78,9 @@
     "kimi": {},
     "gemini": {},
     "gemini_web": {"gemini-web/gemini": {"in": 0.0, "out": 0.0, "confidence": "free web chat on the owner's Google account, not billed; NOT LIVE-VERIFIED yet"}},
+    "deepseek_web": {"deepseek-web/deepseek": {"in": 0.0, "out": 0.0, "confidence": "free web chat on the owner's DeepSeek account, not billed; NOT LIVE-VERIFIED yet"}},
+    "qwen_web": {"qwen-web/qwen": {"in": 0.0, "out": 0.0, "confidence": "free web chat on the owner's Qwen account, not billed; NOT LIVE-VERIFIED yet"}},
+    "zai_web": {"zai-web/glm": {"in": 0.0, "out": 0.0, "confidence": "free web chat at chat.z.ai, not billed"}},
     "claude": {
       "haiku (claude-haiku-4-5)": {"in": 1.0, "out": 5.0, "confidence": "aggregators agree"},
       "sonnet (claude-sonnet-5)": {"in": 2.0, "out": 10.0, "confidence": "aggregators mostly agree; one calculator shows $3/$15 from 2026-09-01"},
@@ -103,7 +112,7 @@
     "openrouter": {
       "openrouter/nvidia/nemotron-3.5-lightning:free": {"in": 0.0, "out": 0.0, "confidence": "catalogue price 0 on 2026-12-03 (openrouter_free_refresh.py replaced particle-ai/particle-1:free); ctx 1000000; direct API smoke PONG 2026-12-03"},
       "openrouter/nvidia/nemotron-3.5-super-vl:free": {"in": 0.0, "out": 0.0, "confidence": "catalogue price 0 on 2026-11-24 (replaced nvidia/nemotron-3-super-120b-a12b, its successor); ctx 1000000; direct API smoke PONG 11 s, opencode PONG 18 s 2026-11-24"},
-      "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free": {"in": 0.0, "out": 0.0, "confidence": "catalogue price 0 on 2026-10-13; NOT yet run through the hub"}
+      "openrouter/prime-intellect/intellect-4:free": {"in": 0.0, "out": 0.0, "confidence": "catalogue price 0 on 2026-12-21 (openrouter_free_refresh.py replaced nvidia/nemotron-3-ultra-550b-a55b:free); ctx 1048576; direct API smoke PONG 2026-12-21"}
     },
     "codex2": {
       "gpt-6-luna": {"in": 0.10, "out": 0.50, "confidence": "one aggregator"},

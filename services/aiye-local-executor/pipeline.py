@@ -16,6 +16,7 @@ the job's report; there are no tests and nothing to publish.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -253,8 +254,7 @@ def run_tests(plan: dict[str, Any], worktree: Path, env: dict[str, str], log_pat
             timeout = min(int(cmd.get("timeout") or DEFAULT_TIMEOUT), MAX_TIMEOUT, int(left))
             t0 = time.monotonic()
             try:
-                p = subprocess.run(argv, cwd=str(cwd), env=test_env, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                   timeout=timeout, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
+                p = run_capture(argv, cwd=str(cwd), env=test_env, timeout=timeout)
                 code, out = p.returncode, (p.stdout or "") + (p.stderr or "")
             except subprocess.TimeoutExpired as exc:
                 code, out = None, f"TIMEOUT after {timeout}s\n" + ((exc.stdout or b"").decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or ""))
@@ -284,6 +284,30 @@ def run_tests(plan: dict[str, Any], worktree: Path, env: dict[str, str], log_pat
         verdict = "NO_TESTS_DECLARED"
     return {"verdict": verdict, "source": plan.get("source"), "ran_at": _utc(), "seconds": round(time.monotonic() - started, 1),
             "commands": results, "refused": refused, "error": plan.get("error"), "verified_by_hub": True}
+
+
+def run_capture(argv: list[str], *, cwd: str, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess:
+    """subprocess.run(capture_output, timeout) that cannot hang. Its own timeout path kills only the child and then waits for the pipes to close:
+    a grandchild the test left running keeps them open, so the wait never ends (hub job jx-92a3f28a61cc sat RUNNING for hours with a dead agent).
+    Here a timeout kills the whole process tree and the final read is bounded; what could not be read is dropped."""
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                            errors="replace", creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=20)
+        proc.kill()
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired as late:
+            out, err = late.stdout, late.stderr
+            for pipe in (proc.stdout, proc.stderr):
+                with contextlib.suppress(Exception):
+                    pipe.close()
+        raise subprocess.TimeoutExpired(argv, timeout, output=(out or "").encode("utf-8", "replace") if isinstance(out, str) else out,
+                                        stderr=err) from None
 
 
 def context_block(pred: dict[str, Any], pred_id: str, answer: str = "") -> str:
@@ -467,7 +491,12 @@ def create_order(root: Path, order: dict[str, Any], submit: Callable[[Path, dict
               "urgency": order.get("urgency"), "deliver_by": order.get("deliver_by"),
               "branch_exception_id": order.get("branch_exception_id"),
               "branch_requested_by": order.get("branch_requested_by"),
-              "branch_work_id": order.get("branch_work_id")}
+              "branch_work_id": order.get("branch_work_id"),
+              # a per-job kill switch: false = never idle-kill these jobs (K12, owner 2026-12-22)
+              "idle_kill": order.get("idle_kill")}
+    for k in ("swarm_pool", "swarm_brief"):
+        if order.get(k):
+            common[k] = order[k]
     common = {k: v for k, v in common.items() if v is not None or k in ("ticket", "decision_id")}
     oid = "od-" + uuid.uuid4().hex[:12]
     size_estimate = toobig.estimate_order_size(order, toobig.order_size_config(root))
@@ -505,7 +534,8 @@ def create_order(root: Path, order: dict[str, Any], submit: Callable[[Path, dict
     gate_entry = None
     if estimate is not None:
         try:
-            e = estimate({"produces": "branch" if repo else "text", "role": a["role"], "prompt": str(a.get("prompt") or "")})
+            from plan import scoped_estimate
+            e = scoped_estimate(estimate, a.get("swarm_pool"))({"produces": "branch" if repo else "text", "role": a["role"], "prompt": str(a.get("prompt") or "")})
             tests_s = 60 if tests else 0
             forecast = {"author_agent": e.get("agent"), "author_model": e.get("model"), "author_seconds": e["seconds"],
                         "p_first_pass": e.get("p_first_pass"), "p_basis": e.get("p_basis"),
@@ -514,7 +544,11 @@ def create_order(root: Path, order: dict[str, Any], submit: Callable[[Path, dict
                         "note": "expected counts on rework: with probability 1-p the reviewer sends the work back and a fix-and-review cycle follows; tokens are not forecast"}
             gate_agent = a.get("agent") if explicit_author else e.get("agent")
             gate_model = a.get("model") if explicit_author else e.get("model")
-            gate_entry = forecast_gate(root, a, repo, gate_agent, gate_model)
+            free = not explicit_author and (root/"swarm-live.enabled").is_file() and not (root/"swarm-v2.off").exists()
+            gate_entry = forecast_gate(root, dict(a) if free else a, repo, gate_agent, gate_model)
+            if free and gate_entry:
+                forecast["advisory_only"]=gate_entry
+                gate_entry=None
             if gate_entry:
                 forecast["forecast_gate"] = gate_entry
         except Exception as exc:  # noqa: BLE001 - a missing forecast must not stop an order
@@ -532,14 +566,15 @@ def create_order(root: Path, order: dict[str, Any], submit: Callable[[Path, dict
     jobs = {"author": author_id, "review": None}
     review = order.get("review")
     if review:
-        spec_a = read_spec(root, author_id)
+        import swarm_native
+        spec_a = {} if swarm_native.waiting_state(root,author_id) else read_spec(root, author_id)
         r = {k: v for k, v in review.items() if v is not None}
         r.setdefault("role", "review")
         r.setdefault("kind", "code-review")
         r.setdefault("agent", "auto")
         r["prompt"] = brief + str(r["prompt"])
         r.update(common, order_id=oid, step_id="review", mode="audit", allow_edits=False, after=author_id,
-                 context_from_after=True, needs_tests_pass=tests, avoid=sorted(set(r.get("avoid") or []) | {spec_a["agent"]}),
+                 context_from_after=True, needs_tests_pass=tests, avoid=sorted(set(r.get("avoid") or []) | ({spec_a["agent"]} if spec_a else set())),
                  purpose=r.get("purpose") or ("Review of " + str(order.get("goal") or author_id))[:200])
         if r.get("expected_outputs"):
             r["expected_outputs"] = r["expected_outputs"]
@@ -563,6 +598,7 @@ def create_order(root: Path, order: dict[str, Any], submit: Callable[[Path, dict
                  "partial": f"review submit failed: {type(exc).__name__}: {str(exc)[:200]}"}, ensure_ascii=False, indent=2), encoding="utf-8")
             raise type(exc)(f"{exc} (PARTIAL: order {oid} with author {author_id} was recorded; do not resubmit)") from exc
     record = {"schema": "AIYE_ORDER_v0.1", "order_id": oid, "idempotency_key": idem_key, "idempotency_source": idem_source,
+              **{k: common[k] for k in ("swarm_pool", "swarm_brief") if common.get(k)},
               "forecast": forecast, "created_at": _utc(), "ticket": ticket, "client": common["client"],
               "repo": repo, "outcome": order.get("outcome"), "goal": order["goal"],
               "references": order.get("references") or [], "scenarios": order.get("scenarios") or [],
@@ -587,6 +623,7 @@ def _divert_order_to_plan(root: Path, order: dict[str, Any], oid: str, ticket: s
     import plan
     import executor as ex
     rec_plan = plan.create_plan(root, {
+        **{k: order[k] for k in ("swarm_pool", "swarm_brief") if order.get(k)},
         "goal": order["goal"],
         "repo": repo,
         "ref": order.get("ref"),
@@ -639,11 +676,32 @@ def fix_cycles(order: dict[str, Any]) -> int:
         return FIX_CYCLES_DEFAULT
 
 
-def fix_prompt(rec: dict[str, Any], tests: dict[str, Any], failed_job: str, round_no: int, left: int) -> str:
+def fix_scope_from(changed: list[str] | None) -> list[str]:
+    """Directories (or single files in the repo root) the failed step touched: the fix may edit only there (bug-01MAAAGH280X).
+    A global pipeline red outside that area (other services' tests) is a pre-existing failure, not this order's to repair."""
+    out: list[str] = []
+    for raw in changed or []:
+        p = str(raw).replace("\\", "/").strip("/")
+        if not p:
+            continue
+        d = p.rsplit("/", 1)[0] if "/" in p else p
+        if d not in out:
+            out.append(d)
+    if len(out) > 50:  # collapse to the first two path components
+        out = list(dict.fromkeys("/".join(d.split("/")[:2]) for d in out))[:50]
+    return out
+
+
+def fix_prompt(rec: dict[str, Any], tests: dict[str, Any], failed_job: str, round_no: int, left: int,
+               scope: list[str] | None = None) -> str:
     out = [_brief(rec), f"[HUB: AUTOMATIC FIX, round {round_no}. The tests the HUB ran on the previous step (job {failed_job}) FAILED.",
            "The code of that step is already in your worktree. Make the failing tests pass by fixing the CODE. Do not weaken, skip or delete a test "
            "unless the test itself is wrong, and then say so in your answer. Keep the goal above in mind; do not widen the scope. "
            f"{left} more automatic fix round(s) remain after this one, then a human decides.]", ""]
+    if scope:
+        out += ["[HUB: EDIT SCOPE. Edit only inside: " + ", ".join(scope) + ". A failing test OUTSIDE these paths was already red before this order "
+                "(a baseline failure of other code): do NOT edit it or the code it tests; leave it and say in your answer which failures are not yours. "
+                "An edit outside the scope fails the job and a human decides.]", ""]
     for r in tests.get("commands", []):
         if r.get("exit") != 0:
             out += [f"FAILING COMMAND {r.get('name')}: exit {r.get('exit')}", str(r.get("output_tail") or "")[-3500:], ""]
@@ -651,7 +709,8 @@ def fix_prompt(rec: dict[str, Any], tests: dict[str, Any], failed_job: str, roun
 
 
 def spawn_fix(root: Path, spec: dict[str, Any], jid: str, tests: Any, submit: Callable[[Path, dict[str, Any]], str],
-              read_json: Callable[[Path], Any], write_json: Callable[[Path, Any], None]) -> str | None:
+              read_json: Callable[[Path], Any], write_json: Callable[[Path, Any], None],
+              changed_paths: list[str] | None = None) -> str | None:
     """A code step FAILED the hub's tests: queue a fix and move the queued review behind it.
     Call this BEFORE the failed job is marked SUCCEEDED, otherwise the review is already cancelled by the tests gate. Returns the fix job id or None."""
     oid, step = spec.get("order_id"), str(spec.get("step_id") or "")
@@ -708,13 +767,18 @@ def spawn_fix(root: Path, spec: dict[str, Any], jid: str, tests: Any, submit: Ca
     fix.update({k: spec[k] for k in ("loop_scope", "loop_token_budget", "loop_deadline_at", "max_seconds")
                 if spec.get(k) is not None})
     at_ceiling = spec.get("model_tier") in ("standard", "premium", "extra")
-    fix.update(agent="auto" if at_ceiling else spec["agent"], role="implement", mode="code", allow_edits=True, run_tests=True, ref="@after", after=jid, order_id=oid,
+    fix_scope = list(spec.get("fix_scope") or []) or fix_scope_from(changed_paths)   # inherited, so later rounds cannot widen it
+    if fix_scope:
+        fix["fix_scope"] = fix_scope
+    # An author that the router picked (agent_locked false) gets its fix routed too: a fix pinned to the author's provider died with that
+    # provider's 429 and ended the order FIX_FAILED (bug-01MA5KB2NV8N: gemini free quota); auto-routed jobs retry on the next provider.
+    fix.update(agent="auto" if (at_ceiling or not spec.get("agent_locked")) else spec["agent"], role="implement", mode="code", allow_edits=True, run_tests=True, ref="@after", after=jid, order_id=oid,
                model_tier="standard" if at_ceiling else spec.get("model_tier", "cheap"),
                avoid=[spec["agent"]] if at_ceiling else [],
                escalation_reason=None,
                step_id=f"fix-{n}", fix_for=jid, fix_cycles_left=left - 1,
                tests_ref=spec.get("tests_ref") or spec.get("ref_sha") or spec.get("ref"),
-               purpose=f"Fix after failed hub tests (round {n}): " + str(rec.get("goal") or "")[:150], prompt=fix_prompt(rec, tests, jid, n, left - 1))
+               purpose=f"Fix after failed hub tests (round {n}): " + str(rec.get("goal") or "")[:150], prompt=fix_prompt(rec, tests, jid, n, left - 1, fix_scope))
     if review_rework:
         fix["review_rework_fix"] = True
     fix_id = submit(root, fix)
@@ -824,7 +888,8 @@ def effective_job(root: Path, job_id: str, read_json: Callable[[Path], Any]) -> 
 def step_view(root: Path, job_id: str, read_json: Callable[[Path], Any]) -> dict[str, Any]:
     eff, attempts = effective_job(root, job_id, read_json)
     folder = job_folder(root, eff)
-    st = read_json(folder / "status.json") or {}
+    import swarm_native
+    st = read_json(folder / "status.json") or swarm_native.waiting_state(root,eff)
     receipt = read_json(folder / "receipt.json") or {}
     view = {"job_id": eff, "state": st.get("state", "?"), "reason": st.get("reason") or receipt.get("reason"),
             "evidence": (receipt.get("outcome") or {}).get("evidence"), "quality": receipt.get("quality"),
@@ -926,6 +991,7 @@ def maybe_salvage_replan(
                  "verified_by_hub": True, "informational": True, "commands": [], "refused": []}
     import plan as plan_mod
     plan_rec = plan_mod.create_plan(root, {
+        **{k: rec[k] for k in ("swarm_pool", "swarm_brief") if rec.get(k)},
         "goal": rec["goal"],
         "repo": rec.get("repo") or spec.get("repo"),
         "ref": sha or spec.get("base_sha") or spec.get("ref"),

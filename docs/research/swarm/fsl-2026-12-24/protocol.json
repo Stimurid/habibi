@@ -1,0 +1,14 @@
+{
+  "status": "DRAFT_NO_DISPATCH",
+  "goal_versions": ["delivery.v1", "evidence.v1", "transfer.v1", "genesis.v1"],
+  "prerequisites": ["INDAGO-SWARM-HUNT-001", "SWARM A-E plus A2", "verified available Qwen4"],
+  "candidate_conditions": ["tool", "single_large", "single_small", "sequential", "parallel_same", "one_difference", "adaptive", "fixed"],
+  "primary_contrast": null,
+  "primary_goal": null,
+  "case_blocks": null,
+  "blind_judge": null,
+  "cost_caps": {"seconds": null, "tokens_total": null, "rounds": null, "paid_fallback": false},
+  "decision_limits": {"minimum_gain": null, "max_tail_harm": null, "noninferiority_margin": null},
+  "receipt_keys": ["case", "repeat", "goal", "family", "protocol", "config_snapshot", "actual_model", "state_lineage", "budget_id", "support_id", "assigned_at", "product_ref", "receipt_ref", "judge_ref", "y", "missing_reason", "seconds", "tokens", "human_support", "role_changes", "rollback_ref"],
+  "evidence_of_genesis": ["new_relation", "normative_change", "independent_reproduction", "causal_test"]
+}

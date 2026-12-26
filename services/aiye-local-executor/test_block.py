@@ -152,7 +152,7 @@ class TyumguGateTests(ExecBase):
         self.assertTrue(opts["baseURL"].startswith("http://127.0.0.1:"))
         self.assertEqual(opts["apiKey"], "local")
         self.assertNotIn("TYUMGU_QUEUE_TOKEN", env)
-        self.assertNotIn("195.19.195.23", env["OPENCODE_CONFIG_CONTENT"])               # the university address is only inside the adapter
+        self.assertNotIn("192.0.2.50", env["OPENCODE_CONFIG_CONTENT"])               # the university address is only inside the adapter
 
     def test_a_job_queued_while_the_gate_was_open_is_moved_when_the_gate_closes(self):
         self.open_gate()

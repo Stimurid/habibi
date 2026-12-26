@@ -121,6 +121,35 @@ class CodexFreshTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "AUTH_EXPIRED")
         self.assertNotIn("secret response body", str(caught.exception))
 
+    def test_expired_token_is_refreshed_by_the_cli_once_and_read_again(self):
+        home = self.root / "home"
+        home.mkdir()
+        sent = []
+        class Input(io.StringIO):
+            def write(self, text):
+                sent.append(json.loads(text))
+                return len(text)
+            def close(self):
+                pass
+        def process(lines):
+            class Process:
+                pid = 1234
+                stdin = Input()
+                stdout = io.StringIO("".join(json.dumps(x) + "\n" for x in lines))
+                def poll(self): return 0
+                def wait(self, timeout=None): return 0
+            return Process()
+        first = process([{"id": 2, "error": {"message": "401 Unauthorized; token_expired"}}])
+        second = process([{"id": 3, "result": {}}, {"id": 2, "result": self.payload()}])
+        with patch.object(probe, "home_for", return_value=home), \
+             patch.object(probe.shutil, "which", return_value="codex.cmd"), \
+             patch.object(probe.subprocess, "Popen", side_effect=[first, second]), \
+             patch.object(probe, "_WindowsJob"), patch.object(probe, "_resume_primary_thread"):
+            result, _ = probe.read("codex")
+        self.assertEqual(result, self.payload())
+        refresh = [m for m in sent if m.get("method") == "account/read"]
+        self.assertEqual(refresh, [{"id": 3, "method": "account/read", "params": {"refreshToken": True}}])
+
     def test_failed_probe_records_panel_reason_and_keeps_log_fallback(self):
         sessions = self.root / "sessions"
         sessions.mkdir()

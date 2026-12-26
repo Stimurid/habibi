@@ -238,7 +238,7 @@ class SelfCheckSummary(CatalogBase):
         pc.journal(self.root, rec)
         s = pc.summary(self.root)
         self.assertEqual(s["mai"]["last_change"]["removed"], ["Qwen3.5-122B-A10B"])
-        snap = watch.collect(self.root, limits=True, pid_alive=lambda _p: True, port_open=lambda _p: True)
+        snap = watch.collect(self.root, limits=True, pid_alive=lambda _p: True, port_open=lambda _p: True, branch_repo=None)
         self.assertIn("provider_catalog", snap)
         self.assertFalse([a for a in snap["anomalies"] if "Qwen3.5" in a["text"]])
         self.assertIn("набор моделей провайдеров изменился", snap["line"])

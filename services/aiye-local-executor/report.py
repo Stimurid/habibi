@@ -136,7 +136,7 @@ def write_report(folder: Path, spec: dict[str, Any], receipt: dict[str, Any], ou
         seconds = f"{(datetime.fromisoformat(receipt['ended_at']) - datetime.fromisoformat(receipt['started_at'])).total_seconds():.0f} с"
     except Exception:  # noqa: BLE001
         pass
-    claimed = tests_claimed(out_tail)
+    claimed = [] if o.get("forest") else tests_claimed(out_tail)
     # A salvage failure can be attached while an interrupted/legacy receipt is
     # only partially populated.  Reporting that failure is more important than
     # requiring the normal executor epilogue fields to have been written first.
@@ -219,10 +219,21 @@ def write_report(folder: Path, spec: dict[str, Any], receipt: dict[str, Any], ou
         models = o.get("models_used") or []
         if models:
             for m in models:
+                if "ok_calls" in m:
+                    L.append(f"  - {m.get('model')}: {m['ok_calls']} OK")
+                    continue
                 L.append(f"  - wave {m.get('wave')}: {m.get('model') or 'UNKNOWN'}"
                          + (f" ({m.get('reason')})" if m.get("reason") else ""))
         else:
             L.append("  - (none recorded)")
+    if forest := o.get("forest"):
+        stats, counts = forest["stats"], forest["counts"]
+        L.append(f"- Forest {forest.get('version')} / {forest.get('stop')} / cards: {counts.get('read', '?')}")
+        if usage := stats.get("usage"):
+            L.append(f"- Metered calls: {usage['metered']}/{usage['calls']}, invalid lines: {usage['invalid_lines']}")
+            L.append(f"- Quotes: {stats.get('quotes')}, dropped: {stats.get('dropped_quotes')}")
+            L.append(f"- Outside reading cards: {stats.get('outside_cards')}")
+            L.append(f"- Failed attempts: {stats.get('failures')}")
     if receipt.get("effort_requested"):
         L += ["", "## Усилие рассуждения",
               f"- Запрошено: {receipt['effort_requested']} · применено: "

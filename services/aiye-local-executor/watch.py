@@ -146,6 +146,81 @@ def _newest_log_mtime(folder: Path) -> float:
     return best
 
 
+def _vpn_guard_section(now: datetime) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Read-only check that AI-VPN-Guard (vpn/vpn-guard.ps1) is alive.
+
+    Guards against the 2026-12-23 incident: AmneziaVPN disconnect during profile switch
+    let Claude/ChatGPT see real RU IP because the guard was never installed. Supervisor is
+    the one place that always runs on this box, so missing/dead guard is an anomaly here.
+    """
+    import subprocess  # local: Windows-only path, safe-fail on other OS
+    state: dict[str, Any] = {"platform": sys.platform}
+    anomalies: list[dict[str, Any]] = []
+    if not sys.platform.startswith("win"):
+        state["skipped"] = "non-windows host"
+        return state, anomalies
+
+    # Primary signal: is a powershell.exe process actually running vpn-guard.ps1 right now.
+    # The guard writes to guard.log only on state changes (OPEN↔BLOCK) and on 5-min IP refresh,
+    # so log age is NOT a liveness signal. Process presence is.
+    proc_alive = False
+    proc_pid: int | None = None
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | "
+                            "Where-Object {$_.CommandLine -like '*vpn-guard.ps1*'} | "
+                            "Select-Object -First 1 -ExpandProperty ProcessId)"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
+        if r.returncode == 0 and r.stdout.strip().isdigit():
+            proc_pid = int(r.stdout.strip())
+            proc_alive = True
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    state["process"] = {"alive": proc_alive, "pid": proc_pid}
+
+    log_path = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "AiyeVpnGuard" / "guard.log"
+    log_exists = log_path.exists()
+    last_state: str | None = None
+    log_age_s: float | None = None
+    if log_exists:
+        with contextlib.suppress(OSError):
+            log_age_s = max(0.0, (now - datetime.fromtimestamp(log_path.stat().st_mtime, tz=timezone.utc)).total_seconds())
+            tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-10:]
+            for line in reversed(tail):
+                if " OPEN " in line or " BLOCK " in line:
+                    last_state = "OPEN" if " OPEN " in line else "BLOCK"
+                    break
+    state["log_age_s"] = None if log_age_s is None else round(log_age_s)
+    state["last_state"] = last_state
+
+    if not log_exists:
+        anomalies.append(_anomaly("vpn_guard_not_installed", "critical", "vpn_guard:install",
+                                  "AI-VPN-Guard не установлен (нет C:\\ProgramData\\AiyeVpnGuard\\guard.log) — запусти vpn/install-vpn-guard.ps1 (admin)"))
+    elif not proc_alive:
+        anomalies.append(_anomaly("vpn_guard_dead", "critical", "vpn_guard:process",
+                                  "AI-VPN-Guard процесс не бежит — AI endpoints не защищены при обрыве VPN; перезапусти Scheduled Task AI-VPN-Guard"))
+
+    # Secondary: firewall rule group must exist as an object (Enabled is toggled by the guard itself,
+    # so we check existence, not Enabled state). Zero rules = someone removed them.
+    rule_object_count = 0
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "@(Get-NetFirewallRule -Group 'AI-VPN-Guard' -ErrorAction SilentlyContinue).Count"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
+        if r.returncode == 0 and r.stdout.strip().isdigit():
+            rule_object_count = int(r.stdout.strip())
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    state["firewall_rule_objects"] = rule_object_count
+    if rule_object_count == 0 and log_age_s is not None:
+        # guard is logging but has no rule to flip: broken state.
+        anomalies.append(_anomaly("vpn_guard_firewall_empty", "critical", "vpn_guard:firewall",
+                                  "guard крутится, но в группе AI-VPN-Guard нет ни одного правила брандмауэра"))
+
+    state["ok"] = not anomalies
+    return state, anomalies
+
+
 def _jobs_section(root: Path, now: datetime, cfg: dict[str, Any], pid_alive: Callable[[Any], bool]) -> tuple[dict, list]:
     counts: dict[str, int] = {}
     anomalies: list[dict[str, Any]] = []
@@ -229,8 +304,10 @@ def _limits_section(now: datetime) -> tuple[dict, list]:
 
 def collect(root: Path, now: datetime | None = None, cfg: dict[str, Any] | None = None,
             pid_alive: Callable[[Any], bool] | None = None, port_open: Callable[[int], bool] | None = None,
-            limits: bool = True) -> dict[str, Any]:
-    """Read-only. Safe in any process; the supervisor persists it, the CLI and the facade may call it live."""
+            limits: bool = True, branch_repo: Any = "live") -> dict[str, Any]:
+    """Read-only. Safe in any process; the supervisor persists it, the CLI and the facade may call it live.
+
+    branch_repo: the checkout the branch guard watches ("live" = this repository; None = skip, used by hermetic tests)."""
     now = now or utc_now()
     cfg = cfg or config(root)
     pid_alive = pid_alive or _pid_alive
@@ -256,6 +333,26 @@ def collect(root: Path, now: datetime | None = None, cfg: dict[str, Any] | None 
 
     jobs, job_anoms = _jobs_section(root, now, cfg, pid_alive)
     anomalies += job_anoms
+    vpn_guard, vpn_anoms = _vpn_guard_section(now)
+    anomalies += vpn_anoms
+    branch_state: dict[str, Any] = {"skipped": True}
+    if branch_repo:
+        import branch_guard
+        repo_path = Path(__file__).resolve().parents[2] if branch_repo == "live" else Path(branch_repo)
+        repos = branch_guard.default_repos(repo_path) if branch_repo == "live" else [repo_path]
+        try:
+            branch_state, branch_anoms = branch_guard.check_all(repos, now)
+        except Exception as exc:  # noqa: BLE001  the guard must never break the watch tick
+            branch_state, branch_anoms = {"error": f"{type(exc).__name__}: {str(exc)[:100]}"}, []
+        anomalies += branch_anoms
+    registry_state: dict[str, Any] = {"skipped": True}
+    if branch_repo:   # hermetic tests pass branch_repo=None; they must not scan GitHub or the real world
+        try:
+            import registry_sync
+            registry_state, registry_anoms = registry_sync.tick(root, now)
+        except Exception as exc:  # noqa: BLE001  never breaks the watch tick
+            registry_state, registry_anoms = {"error": f"{type(exc).__name__}: {str(exc)[:100]}"}, []
+        anomalies += registry_anoms
     lim: dict[str, Any] = {}
     exhausted: list[dict[str, Any]] = []
     if limits:
@@ -283,7 +380,7 @@ def collect(root: Path, now: datetime | None = None, cfg: dict[str, Any] | None 
     return {"schema": SCHEMA, "generated_at": iso(now), "interval_minutes": cfg["interval_minutes"],
             "verdict": "ANOMALY" if anomalies else "OK", "line": line, "anomalies": anomalies,
             "supervisor": supervisor, "ports": ports, "jobs": jobs, "limits": limits and lim or {}, "limits_exhausted": exhausted,
-            "provider_catalog": catalog}
+            "provider_catalog": catalog, "vpn_guard": vpn_guard, "branch_guard": branch_state, "registry_sync": registry_state}
 
 
 def read_latest(root: Path, now: datetime | None = None) -> dict[str, Any]:

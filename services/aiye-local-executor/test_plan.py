@@ -87,6 +87,40 @@ class PlanFlowTests(ExecBase):
         est = lambda m: {"agent": "codex", "seconds": 300, "basis": "default", "budget_state": "green"}
         return plan.ingest(self.root, rec["plan_id"], lambda j: state, lambda j: text, est, parallel=2)
 
+    def test_pool_survives_forecast_and_every_step(self):
+        pool = ["mai", "tyumgu", "gemini"]
+        def send(root, spec):
+            self.submitted.append(spec)
+            return "jx-%012d" % len(self.submitted)
+        def estimate(move):
+            agent = move["agent_hint"]
+            self.assertIn(agent, pool)
+            return dict(agent=agent, seconds=100, basis="history", budget_state="green")
+        req = dict(goal=GOAL, swarm_pool=pool, swarm_brief="public", repo="sample")
+        rec = plan.create_plan(self.root, req, send, pipeline.GoalRequired)
+        self.assertNotIn("MiniMax", self.submitted[0]["prompt"])
+        proposed = plan.ingest(self.root, rec["plan_id"], lambda j:"SUCCEEDED",
+                               lambda j:answer_with(PLAN), estimate, 2)
+        self.assertTrue(all(e["agent"] in pool for e in proposed["forecast"]["per_move"].values()))
+        (self.root/"swarm-live.enabled").touch()
+        plan.accept(self.root, rec["plan_id"], send, "test")
+        self.assertEqual(len(self.submitted), 5)
+        self.assertTrue(all(s["swarm_pool"] == pool and s["agent"] == "auto"
+                            and s["swarm_brief"] == "public" for s in self.submitted))
+
+    def test_order_pool_on_author_and_review(self):
+        pool = ["mai", "tyumgu", "gemini"]
+        def send(root, spec):
+            self.submitted.append(spec)
+            return "jx-%012d" % len(self.submitted)
+        req = dict(goal=GOAL, swarm_pool=pool, author=dict(prompt="write"), review=dict(prompt="check"))
+        pipeline.create_order(self.root, req, send, lambda root,j:dict(agent="mai"))
+        self.assertEqual([s["swarm_pool"] for s in self.submitted], [pool, pool])
+        self.assertIn("mai", self.submitted[-1]["avoid"])
+        import swarm_native
+        with self.assertRaisesRegex(ValueError, "SWARM_POOL_UNAVAILABLE"):
+            swarm_native.chain_submit(self.root, self.submitted[0], ex)
+
     def test_sweep_ingests_finished_planner_jobs_and_gives_up_on_a_missing_one(self):
         """15 of 31 real plans sat in PLANNING for good: nobody called plan_status (6 planner jobs SUCCEEDED, 3 FAILED, 6 had no job folder)."""
         est = lambda m: {"agent": "codex", "seconds": 300, "basis": "default", "budget_state": "green"}

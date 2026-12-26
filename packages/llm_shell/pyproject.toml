@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Governance shell over LiteLLM for AORUS ecosystem: policy whitelist, Proteus secret:// URIs, run-record provenance v0.4"
 requires-python = ">=3.12"
 license = { text = "proprietary / internal" }
-authors = [{ name = "Timur Shchukin", email = "dc@shchuk.in" }]
+authors = [{ name = "Owner", email = "owner@example.com" }]
 dependencies = [
     "litellm>=1.52,<2.0",
     "pyyaml>=6.0",

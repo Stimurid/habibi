@@ -60,6 +60,15 @@ class CiRunnerTests(unittest.TestCase):
         p = patch.object(cr, "LOG", Path(tmp.name) / "ci.log")
         p.start()
         self.addCleanup(p.stop)
+        cap = patch.object(cr, "MAX_ACTIVE", 3)   # the slot logic is tested at 3; production is 6 (owner 2026-12-20)
+        cap.start()
+        self.addCleanup(cap.stop)
+
+    def test_production_slot_cap_is_six(self):
+        import re
+        src = Path(cr.__file__).read_text(encoding="utf-8")
+        self.assertRegex(src, re.compile(r'AIYE_CI_MAX_ACTIVE", "6"'))
+        self.assertEqual(cr.SLICE_LIMITS["MemoryHigh"], "6G")
 
     def test_parse_repo(self):
         self.assertEqual(cr.parse_repo(K), ("OWNER", "Kairoskopion", "kairoskopion"))

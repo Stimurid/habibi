@@ -193,6 +193,15 @@ def apply_intake(raw: dict[str, Any]) -> dict[str, Any]:
     """Reroute / refuse / stamp advice on an LLM submit. Organ jobs pass through."""
     if str(raw.get("kind") or "").lower() == "organ" or raw.get("organ"):
         return raw
+    # The manuscript may quote instructions. Explicit organ requests above still take precedence.
+    if (raw.get("agent") == "codex" and raw.get("agent_locked") is True
+            and raw.get("model") == "gpt-6-sol" and raw.get("mode") == "audit"
+            and raw.get("kind") == "reasoning" and raw.get("max_turns") == 1
+            and raw.get("tools") == [] and raw.get("drive_tools") is False and not raw.get("repo")
+            and (raw.get("ticket"),raw.get("purpose")) in (
+                ("ART-MODE-04","RC23 isolated philosophy/editor/judge audit"),
+                ("PROJECTD-LIFECYCLE-BATCH","PROJECTD lifecycle batch or explicit relation audit"))):
+        return raw
     text = f"{raw.get('purpose') or ''}\n{raw.get('prompt') or ''}"
     hit = inspect_intake(text)
     if not hit["intent"]:

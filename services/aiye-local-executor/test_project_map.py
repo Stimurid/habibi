@@ -147,6 +147,18 @@ class BuildTests(unittest.TestCase):
                 data = pm.build(Path(d), now=NOW, fetch=lambda s: {"error": "gh down"})
             self.assertEqual(data["projects"][0]["issues"]["o/proj"], {"error": "gh down"})
 
+    def test_a_repo_under_a_jobs_folder_is_not_a_job_workspace(self):
+        """Only `jobs/<jid>/workspace` is a job copy. The hub keeps its per-run temp root beside the job log
+        (`...\\jobs\\<jid>\\test-tmp-*`), so a repo under a `jobs` folder must still reach the map."""
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as pr:
+            repo = str(Path(pr).parent / "jobs" / "jx-1" / "w1")
+            make_job(Path(d), "j1", "PRJ-A-1", repo)
+            with patch.object(pm, "PROJECTS_ROOT", Path(pr)), patch.object(pm, "identity", self.fake_identity):
+                data = pm.build(Path(d), now=NOW, fetch=lambda s: {"error": "gh down"})
+            self.assertEqual(data["projects"][0]["issues"]["o/proj"], {"error": "gh down"})
+            self.assertIsNone(pm.string_fallback(r"C:\AI\llm\aiye-executor\jobs\job-1\workspace"))
+            self.assertIsNone(pm.string_fallback(r"C:\AI\llm\aiye-executor\jobs\job-1\workspace\proj"))
+
     def test_save_load_and_table(self):
         with tempfile.TemporaryDirectory() as d:
             data = {"schema": pm.SCHEMA, "generated_at": pm.utc(NOW), "window_days": 7, "jobs_scanned": 0, "projects": []}

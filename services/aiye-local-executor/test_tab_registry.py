@@ -203,5 +203,44 @@ class SendOrderTest(unittest.TestCase):
         self.assertEqual(r["status"], "DONE")
 
 
+class UzdaTurnBudgetTest(unittest.TestCase):
+    """Owner 2026-12-22 (audit K3): the hub refused more than 40 turns for a «Узда» session; the range is 1..200 now."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.now = NOW_MS / 1000
+        self.sent = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def call(self, method, url, body=None):
+        if method == "POST":
+            self.sent.append(body)
+            return {"ok": True, "deliveryId": "dl_" + "e" * 24, "status": "PENDING"}
+        return {"ok": True, "delivery": {"deliveryId": "dl_" + "e" * 24, "status": "DONE", "outcome": "DONE",
+                                         "message": "", "result": {"ok": True, "session": {"id": "UZ1", "state": "RUNNING"}}}}
+
+    def start(self, max_turns):
+        return tr.uzda_start(self.root, "conducted", [f"https://chatgpt.com/c/{C2}"], lead=f"https://chatgpt.com/c/{C1}",
+                            task="Спроси у B план", max_turns=max_turns, fetch=lambda: SNAP, call=self.call,
+                            now_s=self.now, sleep=lambda s: None, wait_s=5)
+
+    def test_the_old_limit_of_40_turns_is_gone(self):
+        r = self.start(200)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(self.sent[0]["args"]["maxTurns"], 200)
+
+    def test_the_range_is_1_to_200(self):
+        self.assertIn("max_turns must be 1..200", self.start(201)["error"])
+        self.assertIn("max_turns must be 1..200", self.start(0)["error"])
+        self.assertEqual(self.sent, [])
+
+    def test_the_default_is_still_six(self):
+        import inspect
+        self.assertEqual(inspect.signature(tr.uzda_start).parameters["max_turns"].default, 6)
+
+
 if __name__ == "__main__":
     unittest.main()

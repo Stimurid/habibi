@@ -34,7 +34,7 @@ pip install -e ".[dev]"
 Hard allowlist по `base_url`:
 - `127.0.0.1`, `localhost`, `[::1]`
 - LAN: `192.168.*.*`, `10.*.*.*`
-- TyumGU: `<PROVIDER_IP>`
+- TyumGU: `192.0.2.50`
 - MiniMax, GigaChat (subscription exceptions, см. memory `feedback_minimax_subscription`)
 - OpenClaw Gateway: `127.0.0.1:18789`
 
@@ -95,7 +95,7 @@ written order. `AIYE_HTTP_BUDGET_ROUTING=off` preserves the written order and
 does not read the ledger. Run records and results include `routing.chosen`,
 `routing.skipped`, and `routing.mode`. This routing never opens a gate.
 
-См. `routing_tiers.yaml` — шкала задач от локального поиска токенов (T0 на `phi4-mini`) до archive-level ревью (T4 на Opus 4.7).
+См. `routing_tiers.yaml` — шкала задач от локального поиска токенов (T0 на локальной Qwen4) до archive-level ревью (T4 на Opus 4.7).
 
 ## Тесты
 

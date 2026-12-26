@@ -12,13 +12,15 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
+from tzutil import zone as ZoneInfo
+import json_cache
 
 FILE = "daily_paid_token_cap.json"
 DEFAULT = {
@@ -27,13 +29,27 @@ DEFAULT = {
     "limit_tokens": 300_000,
     "clients": ["HESTIA"],
     "paid_agents": ["claude", "codex", "codex2", "cursor", "opencode", "anthropic"],
-    "exempt_agents": ["tyumgu", "mai", "openrouter", "local", "gemini_web"],
+    "exempt_agents": ["tyumgu", "mai", "openrouter", "local", "gemini_web", "deepseek_web", "qwen_web", "zai_web"],
     "reservation_tokens": 150_000,
     "max_parallel_paid": 1,
 }
 _CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _LOCK = threading.Lock()
 _CACHE_SECONDS = 5.0
+# Job folders already read: {root: {folder: (file signatures, spec, receipt, ended_at, usage)}}. 2026-12-24: every dashboard snapshot parsed
+# spec.json + receipt.json of all ~14.4k jobs (6-8 s CPU); now a pass only stats them and parses the changed ones. Values are read-only.
+_FOLDERS: dict[str, dict[str, tuple]] = {}
+# The same facts on disk, so a restarted supervisor or a worker does not parse the whole archive again (7-17 s CPU). Only a hint: every entry
+# is checked against the files' signatures before use, a lost or damaged file just means one slow pass.
+FOLDERS_FILE = "daily_token_cap_folders.json"
+_SAVE_AFTER_PARSED = 500
+# Owner 2026-12-26 (audit 2 group 2): an archived finished job does not change by itself, so its files are looked at once a day, not every 20th pass.
+# {root: {job id: when its files were last looked at}}; a fact learned from the disk copy of a past run is given a random age inside the day, so a
+# restart does not make the whole archive (14 thousand folders) due on the same pass.
+ARCHIVE_RECHECK_SECONDS = 24 * 3600
+_archive_looked: dict[str, dict[str, float]] = {}
+_SPEC_KEYS = ("client", "agent")
+_RECEIPT_KEYS = ("client", "agent", "job_id")
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -182,6 +198,75 @@ def _usage(receipt: dict[str, Any]) -> int | None:
     return sum(values)
 
 
+def _sig(path: str) -> tuple[int, int] | None:
+    """(mtime_ns, size); None when the file is absent. Any other OSError goes to the caller."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def _folder_facts(folder: str, known: dict[str, tuple], fresh: dict[str, tuple], trust: bool = False) -> tuple:
+    """(spec, receipt, ended_at, usage) of one job folder, only the fields the cap needs; parsed again when either file changed.
+    `trust`: an archived finished job is taken as known without looking at its files (it is looked at again once a day)."""
+    if trust and folder in known and known[folder][3] is not None:
+        fresh[folder] = known[folder]
+        return known[folder][1:]
+    spec_path, receipt_path = os.path.join(folder, "spec.json"), os.path.join(folder, "receipt.json")
+    try:
+        sigs = (_sig(spec_path), _sig(receipt_path))   # before the read: a write in between shows up on the next pass
+    except OSError:
+        sigs = None
+    hit = known.get(folder)
+    if sigs is not None and hit is not None and hit[0] == sigs:
+        fresh[folder] = hit
+        return hit[1:]
+    spec, receipt = {}, {}
+    try:
+        for path, target in ((spec_path, spec), (receipt_path, receipt)):
+            try:
+                with open(path, encoding="utf-8-sig") as handle:
+                    value = json.loads(handle.read())
+            except (FileNotFoundError, ValueError):
+                continue
+            if isinstance(value, dict):
+                target.update(value)
+    except OSError:                                    # a locked file counts as empty now, like before, but is not remembered
+        sigs = None
+        spec, receipt = _read_json(Path(spec_path)), _read_json(Path(receipt_path))
+    facts = ({k: spec[k] for k in _SPEC_KEYS if k in spec}, {k: receipt[k] for k in _RECEIPT_KEYS if k in receipt},
+             _parse_time(receipt.get("ended_at")), _usage(receipt))
+    if sigs is not None:
+        fresh[folder] = (sigs, *facts)
+    return facts
+
+
+def _load_folders(root: Path) -> dict[str, tuple]:
+    out: dict[str, tuple] = {}
+    try:
+        raw = json.loads((root / FOLDERS_FILE).read_text(encoding="utf-8"))
+        for rel, (sigs, spec, receipt, ended, usage) in raw["folders"].items():
+            out[os.path.join(str(root), *rel.split("/"))] = (
+                tuple(tuple(s) if s else None for s in sigs), spec, receipt, _parse_time(ended), usage)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+    return out
+
+
+def _save_folders(root: Path, folders: dict[str, tuple]) -> None:
+    rows = {}
+    for path, (sigs, spec, receipt, ended, usage) in list(folders.items()):
+        area, name = os.path.split(path)
+        rows[f"{os.path.basename(area)}/{name}"] = [sigs, spec, receipt, ended.isoformat() if ended else None, usage]
+    tmp = root / f"{FOLDERS_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        tmp.write_text(json.dumps({"folders": rows}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, root / FOLDERS_FILE)
+    except OSError:                                    # a reader holds it: the next big pass writes it
+        tmp.unlink(missing_ok=True)
+
+
 def _compute(root: Path, cfg: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
     start, end, day = _window(cfg, now)
     spent = 0
@@ -190,12 +275,23 @@ def _compute(root: Path, cfg: dict[str, Any], now: datetime | None = None) -> di
     by_agent: dict[str, int] = {}
     # Bounded interim projection across both retention tiers; not an atomic ledger.
     history_incomplete = False
-    folders: dict[str, list[tuple[str, Path]]] = {}
+    folders: dict[str, list[tuple[str, str]]] = {}
+    known, fresh = _FOLDERS.get(str(root)), {}
+    if known is None:
+        known = _load_folders(root)
+    looked = _archive_looked.setdefault(str(root), {})
+    clock = time.time()
     deadline = time.monotonic() + HISTORY_SCAN_SECONDS
     scanned = 0
     for area in ("jobs", "jobs-archive"):
         try:
-            for folder in (root / area).glob("jx-*"):
+            try:
+                entries = list(os.scandir(root / area))   # DirEntry knows is_dir/is_symlink without a system call per folder
+            except OSError:
+                entries = []                              # absent area: nothing to count
+            for folder in entries:
+                if not os.path.normcase(folder.name).startswith("jx-"):
+                    continue
                 scanned += 1
                 if scanned > MAX_HISTORY_FOLDERS or time.monotonic() >= deadline:
                     history_incomplete = True
@@ -203,7 +299,7 @@ def _compute(root: Path, cfg: dict[str, Any], now: datetime | None = None) -> di
                 if not folder.is_dir() or folder.is_symlink():
                     history_incomplete = True
                     continue
-                folders.setdefault(folder.name, []).append((area, folder))
+                folders.setdefault(folder.name, []).append((area, folder.path))
         except OSError:
             history_incomplete = True
         if history_incomplete and (scanned > MAX_HISTORY_FOLDERS or time.monotonic() >= deadline):
@@ -219,10 +315,15 @@ def _compute(root: Path, cfg: dict[str, Any], now: datetime | None = None) -> di
             break
         records = []
         for area, folder in copies:
-            spec = _read_json(folder / "spec.json")
-            receipt = _read_json(folder / "receipt.json")
+            trust = False
+            if area == "jobs-archive":
+                if folder in known and folder not in looked:
+                    looked[folder] = clock - random.random() * ARCHIVE_RECHECK_SECONDS
+                trust = folder in looked and clock - looked[folder] < ARCHIVE_RECHECK_SECONDS
+                if not trust:
+                    looked[folder] = clock
+            spec, receipt, ended, usage = _folder_facts(folder, known, fresh, trust=trust)
             scoped = applies(spec, cfg) or applies(receipt, cfg)
-            ended = _parse_time(receipt.get("ended_at"))
             conflict = (
                 bool(spec.get("client") and receipt.get("client")
                      and str(spec["client"]).upper() != str(receipt["client"]).upper())
@@ -236,7 +337,7 @@ def _compute(root: Path, cfg: dict[str, Any], now: datetime | None = None) -> di
                     mark_unknown(jid)
             agent = str(spec.get("agent") or receipt.get("agent") or "unknown")
             client = str(spec.get("client") or receipt.get("client") or "").upper()
-            records.append((scoped, ended, _usage(receipt), agent, client, conflict))
+            records.append((scoped, ended, usage, agent, client, conflict))
         current = [r for r in records if r[0] and r[1] is not None and start <= r[1] < end]
         if not current:
             continue
@@ -252,6 +353,10 @@ def _compute(root: Path, cfg: dict[str, Any], now: datetime | None = None) -> di
         spent += amount
         counted_jobs += 1
         by_agent[agent] = by_agent.get(agent, 0) + amount
+    # Folders gone from disk drop out; a scan cut short by the deadline keeps what it did not reach.
+    _FOLDERS[str(root)] = fresh if time.monotonic() < deadline else {**known, **fresh}
+    if sum(1 for path, facts in fresh.items() if known.get(path) is not facts) >= _SAVE_AFTER_PARSED:
+        _save_folders(root, _FOLDERS[str(root)])
     limit = cfg["limit_tokens"]
     reservation = cfg["reservation_tokens"]
     reason = None
@@ -325,8 +430,8 @@ def human_lines(root: Path) -> list[str]:
     st = status(root)
     if not st["enabled"] or not st["over_limit"]:
         return []
-    return [f"HUMAN: платный хаб за сутки {st['day']}: {st['spent_tokens'] / 1e6:.1f} млн обычных токенов >= "
-            f"{st['limit_tokens'] / 1e6:g} млн (предупреждение, ничего не остановлено)"]
+    return [f"HUMAN: большой расход за сутки: {st['spent_tokens'] / 1e6:.1f} млн платных токенов (порог "
+            f"{st['limit_tokens'] / 1e6:g} млн). Ничего не остановлено, делать ничего не нужно."]
 
 
 def reserve_project_dispatch(root: Path, jid: str, spec: dict[str, Any], *, actual_host: str, route_kind: str):

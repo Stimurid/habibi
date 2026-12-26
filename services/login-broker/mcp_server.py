@@ -2,8 +2,7 @@
 
 Run over stdio:
 
-    C:\\Users\\<user>\\AppData\\Local\\Programs\\Python\\Python314\\python.exe -X utf8 \
-        C:\\projects\\aorus-ecosystem-live\\services\\login-broker\\mcp_server.py
+    python -X utf8 <path to this repository>/mcp_server.py
 
 Nothing is printed to stdout except the MCP protocol: logs go to stderr and to
 %LOCALAPPDATA%\\login-broker\\logs\\broker.jsonl. Credential values never leave
@@ -49,7 +48,7 @@ Returns status:
   human_step_required  - the site wants a one-time code or a captcha; `message`
                          says exactly what the owner must do. Stop and ask.
   no_credentials       - no stored entry for this host; `message` contains the
-                         exact cmdkey line the owner runs once
+                         exact command the owner runs once
   login_rejected       - stored entry exists but the server refused it
   login_not_confirmed  - form submitted, login not proven
 """
@@ -126,7 +125,7 @@ async def login_explain(url: str, username: str = "") -> dict:
     """Which entry matches `url`, plus the naming rule reminder."""
     plan = await asyncio.to_thread(lambda: LoginBroker().explain_target(url, username or None))
     plan["naming_rule"] = (
-        "cmdkey /generic:\"Proteus/secret/web/<host>.<user>\" /user:proteus /pass:<password>"
+        "python -m login_broker store --url <host> --username <user>"
     )
     return plan
 

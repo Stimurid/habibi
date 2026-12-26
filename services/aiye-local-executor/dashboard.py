@@ -24,7 +24,10 @@ import alarmist
 import bugreports
 import provider_cooldown
 import auth_registry
+import owner_queue
+import tasks_store
 import job_card
+import json_cache
 import jobstats
 import models_check
 import rework
@@ -49,9 +52,9 @@ from aorus_llm import budget, gates  # noqa: E402
 PORT = int(os.environ.get("AIYE_DASHBOARD_PORT", "8765"))
 HORIZON_HOURS = 24
 MAX_LINES = 40
-AGENTS = ("claude", "codex", "codex2", "cursor", "opencode", "kimi", "gemini", "openrouter", "tyumgu", "anthropic", "mai", "local", "gemini_web", "agy")
-TOKEN_PROVIDERS = ("claude", "codex", "codex2", "cursor", "opencode", "opencode_kimi", "gemini", "gemini_2", "openrouter", "gigachat", "gigachat_ultra", "tyumgu", "anthropic_api", "mai", "gemini_web", "agy")
-NAMES = {"claude": "Claude (Team)", "codex": "Codex", "codex2": "Кодекс 2 (Plus)", "openrouter": "OpenRouter free (тир 4)", "rdc": "RDC · Remote Desktop Commander (вызовы)", "cursor": "Cursor Pro+", "cursor_auto": "Cursor · Auto/Composer", "opencode": "OpenCode MiniMax", "opencode_kimi": "OpenCode Kimi", "kimi": "Kimi Code", "gemini": "Gemini CLI · ключ 1", "gemini_2": "Gemini CLI · ключ 2", "gemini_web": "Gemini WEB (chat_dom)", "agy": "Antigravity CLI (Hydrogen)",
+AGENTS = ("claude", "codex", "codex2", "cursor", "opencode", "kimi", "gemini", "openrouter", "tyumgu", "anthropic", "mai", "local", "gemini_web", "deepseek_web", "qwen_web", "zai_web", "agy")
+TOKEN_PROVIDERS = ("claude", "codex", "codex2", "cursor", "opencode", "opencode_kimi", "gemini", "gemini_2", "openrouter", "gigachat", "gigachat_ultra", "tyumgu", "anthropic_api", "mai", "gemini_web", "deepseek_web", "qwen_web", "zai_web", "gemini_tabs", "agy")
+NAMES = {"claude": "Claude (Team)", "codex": "Codex", "codex2": "Кодекс 2 (Pro)", "openrouter": "OpenRouter free (тир 4)", "rdc": "RDC · Remote Desktop Commander (вызовы)", "cursor": "Cursor Pro+", "cursor_auto": "Cursor · Auto/Composer", "opencode": "OpenCode MiniMax", "opencode_kimi": "OpenCode Kimi", "kimi": "Kimi Code", "gemini": "Gemini CLI · ключ 1", "gemini_2": "Gemini CLI · ключ 2", "gemini_web": "Gemini WEB (chat_dom)", "deepseek_web": "DeepSeek WEB (chat_dom)", "qwen_web": "Qwen WEB (chat_dom)", "zai_web": "Z.ai WEB (chat_dom)", "gemini_tabs": "Gemini WEB · вкладки", "agy": "Antigravity CLI (Helium)",
          "anthropic_api": "Anthropic API", "tyumgu": "Qwen ТюмГУ", "qwen_mai": "Qwen МАИ", "ollama": "Local LLM (локальная)", "gigachat": "GigaChat Max", "gigachat_ultra": "GigaChat Ultra"}
 # why a provider shows no figure: what the dashboard can honestly say
 GIGACHAT_GROUPS = {"gigachat": "GigaChat-Max", "gigachat_ultra": "GigaChat-Ultra"}  # names in the balance API
@@ -59,6 +62,9 @@ NO_DATA = {
     "gemini": "Gemini CLI, бесплатный ключ AI Studio (GEMINI_API_KEY): окна квоты Google не публикует, лимит на проект; токены и запросы считает хаб по статистике CLI (`stats.models`), здоровье ключа - по последнему запросу",
     "gemini_2": "Gemini CLI, второй ключ (GEMINI_API_KEY_2, другой аккаунт = своя бесплатная квота): запасной канал, подхватывает запрос, когда ключ 1 упёрся в квоту; расход появится после первого запроса через него",
     "gemini_web": "Gemini в браузере (HYDRA chat_dom): бесплатный, только текстовые ответы (классификация, анализ, ревью), лимит Google не публикует; токены считает хаб",
+    "deepseek_web": "DeepSeek в браузере (HYDRA chat_dom): бесплатный, только текстовые ответы (классификация, анализ, ревью), лимит не публикуется; вызывается только явным --agent; токены считает хаб (оценка)",
+    "qwen_web": "Qwen в браузере (HYDRA chat_dom): бесплатный, только текстовые ответы (классификация, анализ, ревью), лимит не публикуется; вызывается только явным --agent; токены считает хаб (оценка)",
+    "zai_web": "Z.ai (GLM) в браузере (HYDRA chat_dom): бесплатный, только текстовые ответы; сайт иногда показывает капчу (решает человек); по квоте сайта (Free) обычный чат без лимита, Agent Mode 8 в сутки (хаб его не использует), свой потолок хаба 80 в сутки; только явным --agent; токены считает хаб (оценка)",
     "tyumgu": "модель на сервере вуза (не наша): общая очередь, лимит не публикуется",
     "qwen_mai": "институтский LiteLLM (не наш): лимит не публикуется; токены из direct_usage.jsonl",
     "ollama": "локальная модель на этой машине (llama-server, Qwen4-35B-A3B): токены считает хаб по квитанциям задач; лимитов нет, ограничение - память; гейт закрыт, пока не докупим RAM",
@@ -66,12 +72,12 @@ NO_DATA = {
     "gigachat_ultra": "баланс ещё не измерен: читается при открытом гейте",
     "anthropic_api": "расход ещё не было: ключ есть, ждём первых задач (агент anthropic)",
     "opencode_kimi": "подписка Kimi Pro (месяц, куплена 2026-11-02): точные окна лимитов не опубликованы; расход считаем с первых задач, остаток - по факту (Kimi отвечает про свои лимиты) или замером на сайте",
-    "agy": "Antigravity CLI (подписка Google AI Pro, OAuth ~/.gemini/oauth_creds.json): ограничен владельцем до Hydrogen Low/Medium (owner 2026-12-19), окна квоты Google не публикует; токены и запросы хаб ведёт по direct_usage.jsonl, здоровье - по agy_status.json",
+    "agy": "Antigravity CLI (подписка Google AI Pro, OAuth ~/.gemini/oauth_creds.json): только Gemini Helium любого уровня, остальные модели превращаются в Helium (owner 2026-12-25), окна квоты Google не публикует; токены и запросы хаб ведёт по direct_usage.jsonl, здоровье - по agy_status.json",
 }
 CYCLE_TOKENS = 100_000_000        # providers with no limit: a bar of this many tokens that starts over when full (owner 2026-10-13)
-CYCLE_PROVIDERS = ("tyumgu", "qwen_mai", "ollama")
+CYCLE_PROVIDERS = ("tyumgu", "qwen_mai", "ollama", "gemini", "gemini_2", "gemini_web", "deepseek_web", "qwen_web", "zai_web", "agy")
 LIMIT_NAMES = {"cursor": "Cursor · именные модели (API)", "cursor_auto": "Cursor · Auto / Composer", "cursor_spend": "Cursor · расходы $"}   # the two pools of one plan, shown as two rows, plus the dollar cap beyond them
-LIMIT_ORDER = ("claude", "codex", "codex2", "cursor", "cursor_auto", "cursor_spend", "opencode", "opencode_kimi", "gemini", "gemini_2", "gemini_web", "agy", "openrouter", "anthropic_api", "gigachat", "gigachat_ultra", "tyumgu", "qwen_mai", "ollama", "rdc")  # rdc is last on purpose: it counts tool calls, not generated tokens (owner 2026-10-15)
+LIMIT_ORDER = ("claude", "codex", "codex2", "cursor", "cursor_auto", "cursor_spend", "opencode", "opencode_kimi", "gemini", "gemini_2", "gemini_web", "deepseek_web", "qwen_web", "zai_web", "agy", "openrouter", "anthropic_api", "gigachat", "gigachat_ultra", "tyumgu", "qwen_mai", "ollama", "rdc")  # rdc is last on purpose: it counts tool calls, not generated tokens (owner 2026-10-15)
 WINDOW_LABEL = {300: "5 ч", 1440: "сутки", 10080: "неделя", 43200: "месяц"}
 DONE = ("SUCCEEDED",)
 BAD = ("FAILED", "TIMED_OUT", "INTERRUPTED")
@@ -79,7 +85,7 @@ BAD = ("FAILED", "TIMED_OUT", "INTERRUPTED")
 
 def _read(path: Path) -> dict[str, Any]:
     try:
-        return json.loads(path.read_text(encoding="utf-8-sig"))   # PowerShell writers (ewb-panels.json) put a BOM in front
+        return json_cache.read(path)   # PowerShell writers (ewb-panels.json) put a BOM in front
     except (OSError, ValueError):
         return {}
 
@@ -236,6 +242,11 @@ def hub_forecast(records: list[dict[str, Any]], stats: list[dict[str, Any]]) -> 
 
 
 def data(root: Path) -> dict[str, Any]:
+    with json_cache.snapshot():      # the blocks below read the same job files: look at each one once
+        return _data(root)
+
+
+def _data(root: Path) -> dict[str, Any]:
     import executor  # lazy: executor imports this dashboard module
     shares = executor.share_state(root, executor.json_read(executor.ROUTING_RULES))
     now = datetime.now(timezone.utc)
@@ -272,7 +283,7 @@ def data(root: Path) -> dict[str, Any]:
         if j["state"] == "RUNNING":
             st = _ts(j["started"]) or now
             guess = med.get((j["agent"], j["model"], j["role"]))
-            deadline = st + timedelta(seconds=j["max_seconds"] or 900)
+            deadline = st + timedelta(seconds=j["max_seconds"] or 3600)
             eta = st + timedelta(seconds=guess) if guess else None
             running.append({**j, "elapsed_s": int((now - st).total_seconds()), "eta": eta.isoformat() if eta else None,
                             "eta_basis": f"median of {guess:.0f}s for this model+role" if guess else "no history: wall-clock limit only",
@@ -313,6 +324,13 @@ def data(root: Path) -> dict[str, Any]:
         tokens[p] = {"day": day, "week": week, "jobs_day": jobs_day, "jobs_week": jobs_week, "hourly": buckets,
                      "note_day": _note(p, real, "day", jobs_day), "note_week": _note(p, real, "week", jobs_week),
                      "source": "provider" if real and "day" in real else "ledger"}
+        if p in ("gemini_web", "deepseek_web", "qwen_web", "zai_web", "gemini_tabs"):   # the web chat reports no counts: show the input/output split and say it is an estimate (display only)
+            import gemini_tabs_usage
+            for span, start in (("day", since), ("week", week_ago)):
+                s = gemini_tabs_usage.split(root, p, int(start.timestamp() * 1000))
+                label = "отправок" if p == "gemini_tabs" else "зап."
+                cnt = s["sends"] if p == "gemini_tabs" else s["rows"]
+                tokens[p]["note_" + span] = f"{cnt} {label} · ввод {s['input']:,} / вывод {s['output']:,} · оценка".replace(",", " ")
 
     gate_state = gates.status()
     try:
@@ -397,7 +415,11 @@ def data(root: Path) -> dict[str, Any]:
         if collector and collector.get("ok") is False and collector.get("code") == "AUTH_EXPIRED":
             health.append({"code": "limit_auth_expired", "text": "вход истёк",
                            "detail": "Codex не может обновить остаток: заново войдите в этот профиль ChatGPT"})
-        limits.append({"health": health, "balance": bal, "provider": p, "name": LIMIT_NAMES.get(p, NAMES.get(p, p)) + name_extra, "windows": wins,
+        label = LIMIT_NAMES.get(p, NAMES.get(p, p))
+        plan = (codex_state.get("codex2") or {}).get("plan") if p == "codex2" else None
+        if plan:          # the plan is read from the sign-in itself: an upgrade renames the row without a code change
+            label = "Кодекс 2 (%s)" % {"plus": "Plus", "prolite": "Pro", "pro": "Pro"}.get(plan, plan)
+        limits.append({"health": health, "balance": bal, "provider": p, "name": label + name_extra, "windows": wins,
                        "gate": None if g is None else ("open" if g["open"] else "closed"), "separate": p == "rdc",
                        "note": None if (wins and p not in CYCLE_PROVIDERS) else NO_DATA.get(p, "нет данных"),
                        "collector": collector,
@@ -407,8 +429,9 @@ def data(root: Path) -> dict[str, Any]:
                                   "pooled": spend_row["pooled"]} if spend_row else None)})
 
     for row in limits:
-        if row["provider"] == "gemini_web":   # no bar for this provider: say plainly whether it can take work now
-            row["note"] = ("на связи, готов принять задачу · " if not row["health"] else "не готов (нет связи с браузером Gemini) · ") + NO_DATA["gemini_web"]
+        if row["provider"] in ("gemini_web", "deepseek_web", "qwen_web", "zai_web"):   # no bar for this provider: say plainly whether it can take work now
+            _site = {"gemini_web": "Gemini", "deepseek_web": "DeepSeek", "qwen_web": "Qwen", "zai_web": "Z.ai"}[row["provider"]]
+            row["note"] = ("на связи, готов принять задачу · " if not row["health"] else f"не готов (нет связи с браузером {_site}) · ") + NO_DATA[row["provider"]]
 
     origin: dict[str, dict[str, int]] = {}
     for j in jobs:
@@ -440,7 +463,7 @@ def data(root: Path) -> dict[str, Any]:
     return {
         "alarm": alarm.view(root),   # one lamp: «Ц» if any check fires, «ЗСЬ» otherwise (alarm.py, owner 2026-11-26)
         "outside_hub": _read(root / "outside_hub.json"),
-        "chat_memory": _read(root / "chat-memory.json"),  # written by services/chat-memory (task AIYE-ChatMemory-Watch)
+        "chat_memory": _read(root / "chat-memory.json"),  # written by thoth.chat_memory (task AIYE-ChatMemory-Watch)
         "ewb_panels": _read(root / "ewb-panels.json"),  # written by scripts/ewb-panels-ensure.ps1 (task AIYE-EWB-Panels-Watchdog)
         "auth_registry": auth_registry.view(root),  # logins/tokens the hub checks by itself (owner 2026-12-14); no UI yet: mock-up awaits the owner's yes
         "provider_cooldown": provider_cooldown.view(root),  # providers resting after their own failure (provider_cooldown.py)
@@ -457,7 +480,7 @@ def data(root: Path) -> dict[str, Any]:
         "line_tokens": _line_tokens(root, now),
         "gated_closed": sorted(block.closed_gates()),
         "treasurer": _treasurer(root, now),
-        "tokens": tokens, "limits": limits, "names": NAMES, "pin": pin.get(root), "pinnable": list(AGENTS) + ["cursor_auto"], "ui": ui_version(), "load": load_series(root, now), "repairs": repair_review.view(root), "blocked": block.get(root), "named_blockable": ["cursor"],
+        "tokens": tokens, "limits": limits, "names": NAMES, "pin": pin.get(root), "swarm_lane": __import__("swarm_lane").status(root), "pacing": __import__("pacing").status(root), "pinnable": list(AGENTS) + ["cursor_auto"], "ui": ui_version(), "load": load_series(root, now), "repairs": repair_review.view(root), "blocked": block.get(root), "named_blockable": ["cursor"],
         "plans": plans_view.view(root),
         "origin": sorted(({"client": k, **v} for k, v in origin.items()), key=lambda r: -r["jobs"])[:8],
         "outcomes": [{**r, **{"fp": (fp := rework.first_pass(stats, r["agent"], r["model"], r["role"]))["p"], "fp_n": fp["n"], "fp_basis": fp["basis"],
@@ -561,7 +584,8 @@ def _treasurer(root: Path, now: datetime) -> dict[str, Any]:
 
 
 def _economy_lines(root: Path) -> list[str]:
-    """Owner 2026-12-09: the hub's paid day past 10 M and orders paused past 1 M show in the same HUMAN pill."""
+    """Owner 2026-12-09: the hub's paid day past 10 M and orders past 1 M show in the same HUMAN pill.
+    An order past 1 M is only a warning since owner 2026-12-22 (it waits for the owner only in his own 'hold' mode)."""
     lines: list[str] = []
     try:
         import daily_token_cap
@@ -681,7 +705,13 @@ def serve(root: Path, port: int = PORT) -> None:
                 if self.path.startswith("/data.json"):
                     snap, age = data_cached(root)
                     snap = overlay_apply(snap)
+                    snap = {**snap, "owner_queue": owner_queue.summary(root, snap)}   # pill «ждут вас N» (the widget reads /owner_queue.json)
                     body, kind = json.dumps({**snap, "age_s": round(age, 1)}, ensure_ascii=False).encode(), "application/json"
+                elif self.path.split("?")[0] == "/owner_queue.json":   # the Windows widget "Нужен человек" (owner_queue.py); cards derived from the cached snapshot
+                    snap, _age = data_cached(root)
+                    body, kind = json.dumps(owner_queue.view(root, snap), ensure_ascii=False).encode(), "application/json"
+                elif self.path.split("?")[0] == "/tasks.json":   # owner task list for the widget (tasks_store.py)
+                    body, kind = json.dumps(tasks_store.view(root), ensure_ascii=False).encode(), "application/json"
                 elif self.path.split("?")[0] == "/watch.json":
                     import watch
                     body, kind = json.dumps(watch.read_latest(root), ensure_ascii=False).encode(), "application/json"
@@ -819,11 +849,49 @@ def serve(root: Path, port: int = PORT) -> None:
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            raw = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 2000))   # always drain: an unread body resets the socket
+            limit = 16000 if self.path == "/api/tasks" else 2000      # a few Cyrillic task titles do not fit in 2000 bytes
+            raw = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), limit))   # always drain: an unread body resets the socket
             host = (self.headers.get("Host") or "").split(":")[0]
-            if (self.path not in ("/api/pin", "/api/repair", "/api/block", "/api/sleepwalk", "/api/chrome-memory-limit", "/api/cursor-spend") or host not in ("127.0.0.1", "localhost") or self.headers.get("X-AIYE-Dashboard") != "1"
+            if (self.path not in ("/api/pin", "/api/repair", "/api/block", "/api/sleepwalk", "/api/chrome-memory-limit", "/api/cursor-spend", "/api/owner-queue", "/api/google-consent", "/api/tasks") or host not in ("127.0.0.1", "localhost") or self.headers.get("X-AIYE-Dashboard") != "1"
                     or "application/json" not in (self.headers.get("Content-Type") or "")):
                 self.send_error(403)
+                return
+            if self.path == "/api/google-consent":   # widget button «Войти»: starts drive-fetch consent-write (browser, the owner presses Allow); no secrets pass here
+                try:
+                    import google_consent
+                    act = str((json.loads(raw or b"{}")).get("action") or "")
+                    rec = google_consent.start(root) if act == "start" else google_consent.cancel(root) if act == "cancel" else {"error": "action"}
+                    body, code = json.dumps(rec).encode(), 200
+                except (ValueError, TypeError, OSError) as exc:
+                    body, code = json.dumps({"error": str(exc)[:200]}).encode(), 400
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/api/tasks":   # task list writes (add / update / suggest); the only writer of tasks.json
+                try:
+                    body, code = json.dumps(tasks_store.act(root, json.loads(raw or b"{}")), ensure_ascii=False).encode(), 200
+                except (ValueError, TypeError, AttributeError, OSError) as exc:
+                    body, code = json.dumps({"ok": False, "error": str(exc)[:200]}, ensure_ascii=False).encode(), 400
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/api/owner-queue":   # widget reactions: snooze / done (a re-check, never a close); no secrets pass here
+                try:
+                    req = json.loads(raw or b"{}")
+                    body, code = json.dumps(owner_queue.act(root, str(req.get("id") or ""), str(req.get("action") or ""), req.get("hours"))).encode(), 200
+                except (ValueError, TypeError, OSError) as exc:
+                    body, code = json.dumps({"error": str(exc)[:200]}).encode(), 400
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
                 return
             if self.path == "/api/block":
                 try:

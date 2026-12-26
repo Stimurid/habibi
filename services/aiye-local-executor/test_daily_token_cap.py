@@ -143,6 +143,93 @@ class DailyPaidTokenCapTests(unittest.TestCase):
         with patch.object(cap, "MAX_HISTORY_FOLDERS", 0):
             self.assertEqual(cap.status(self.root, self.now)["reason"], "PAID_TOKEN_HISTORY_INCOMPLETE")
 
+    # ---- 2026-12-24: job folders are parsed once and again only when their files change
+    def parses(self):
+        real, seen = json.loads, []
+        def spy(text, *a, **k):
+            seen.append(text)
+            return real(text, *a, **k)
+        return seen, patch.object(cap.json, "loads", side_effect=spy)
+
+    def test_unchanged_jobs_are_not_parsed_again_and_the_answer_is_the_same(self):
+        self.job("jx-one", usage=1000)
+        self.job("jx-two", usage=2000)
+        self.archive("jx-two")
+        first = cap.status(self.root, self.now)
+        seen, spy = self.parses()
+        with spy:
+            again = cap.status(self.root, self.now)
+        self.assertEqual(again, first)
+        self.assertEqual(again["spent_tokens"], 3000)
+        self.assertEqual(len(seen), 1)                                # only the cap's own config
+        self.assertEqual(cap.status(self.root, datetime(2026, 10, 27, 12, 0, tzinfo=timezone.utc))["spent_tokens"], 0)
+
+    def test_changed_added_archived_and_deleted_jobs_are_seen(self):
+        self.job("jx-one", usage=1000)
+        self.job("jx-two", usage=2000)
+        cap.status(self.root, self.now)
+        (self.root / "jobs" / "jx-one" / "receipt.json").write_text(json.dumps(
+            {"agent": "codex", "ended_at": "2026-10-26T10:00:00+00:00", "usage_tokens": 50000}), encoding="utf-8")
+        self.job("jx-new", usage=7)
+        self.archive("jx-two")
+        self.assertEqual(cap.status(self.root, self.now)["spent_tokens"], 52007)
+        shutil.rmtree(self.root / "jobs-archive" / "jx-two")
+        self.assertEqual(cap.status(self.root, self.now)["spent_tokens"], 50007)
+        self.assertEqual(sorted(Path(p).name for p in cap._FOLDERS[str(self.root)]), ["jx-new", "jx-one"])
+
+    def test_archived_finished_job_is_rechecked_once_a_day(self):
+        self.job("jx-old", usage=1000)
+        self.archive("jx-old")
+        cap.status(self.root, self.now)
+        receipt = self.root / "jobs-archive" / "jx-old" / "receipt.json"
+        receipt.write_text(json.dumps({"agent": "codex", "ended_at": "2026-10-26T10:00:00+00:00", "usage_tokens": 77}), encoding="utf-8")
+        seen = [cap.status(self.root, self.now)["spent_tokens"] for _ in range(60)]
+        self.assertEqual(set(seen), {1000})                           # no look at the archive for a whole day: far more than 20 passes
+        real = cap.time.time
+        try:
+            cap.time.time = lambda: real() + cap.ARCHIVE_RECHECK_SECONDS + 5
+            self.assertEqual(cap.status(self.root, self.now)["spent_tokens"], 77)
+        finally:
+            cap.time.time = real
+
+    def test_facts_survive_a_restart_on_disk_and_are_checked_against_the_files(self):
+        for i in range(3):
+            self.job(f"jx-{i}", usage=1000)
+        self.job("jx-open", usage=None, ended=None)
+        with patch.object(cap, "_SAVE_AFTER_PARSED", 1):
+            first = cap.status(self.root, self.now)
+        cap._FOLDERS.pop(str(self.root))                              # a new process
+        (self.root / "jobs" / "jx-0" / "receipt.json").write_text(json.dumps(
+            {"agent": "codex", "ended_at": "2026-10-26T10:00:00+00:00", "usage_tokens": 5}), encoding="utf-8")
+        seen, spy = self.parses()
+        with spy:
+            again = cap.status(self.root, self.now)
+        self.assertEqual(len(seen), 4)                                # config, saved facts, spec + receipt of the changed job
+        self.assertEqual((first["spent_tokens"], again["spent_tokens"]), (3000, 2005))
+        cap._FOLDERS.pop(str(self.root))
+        (self.root / cap.FOLDERS_FILE).write_text("{broken", encoding="utf-8")
+        self.assertEqual(cap.status(self.root, self.now)["spent_tokens"], 2005)
+
+    def test_receipt_that_appears_later_is_counted(self):
+        self.job("jx-run", usage=500)
+        receipt = self.root / "jobs" / "jx-run" / "receipt.json"
+        body = receipt.read_bytes()
+        receipt.unlink()
+        self.assertEqual(cap.status(self.root, self.now)["spent_tokens"], 0)
+        receipt.write_bytes(body)
+        self.assertEqual(cap.status(self.root, self.now)["spent_tokens"], 500)
+
+    def test_locked_file_is_not_remembered(self):
+        self.job("jx-one", usage=1000)
+        with patch("builtins.open", side_effect=PermissionError("locked")), \
+                patch.object(cap, "load", return_value=cap.load(self.root)):
+            self.assertEqual(cap.status(self.root, self.now)["spent_tokens"], 1000)   # the plain reader still gets it
+        self.assertEqual(cap._FOLDERS[str(self.root)], {})
+
+    def test_missing_history_folders_are_not_an_error(self):
+        (self.root / "jobs-archive").rmdir()
+        self.assertFalse(cap.status(self.root, self.now)["history_incomplete"])
+
     def test_hold_all_agents_clients_even_when_client_cap_disabled(self):
         cfg = json.loads((self.root / cap.FILE).read_text())
         cfg["enabled"] = False

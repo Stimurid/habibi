@@ -12,9 +12,11 @@ Proteus: `world resolve "справка хаба"` (entity.reference.hub_tools).
 ## Жёсткие правила
 - **CI только на своих раннерах на Mint через хаб.** GitHub-hosted раннеры не используются (не оплачены). В workflow `runs-on: [self-hosted, linux, aorus-ci]`; перед заказом, который запускает CI, вызови `executor_ci_runner_ensure(repo="owner/name")` — хаб сам поднимет или создаст раннер `mint-<repo>`. Python на Mint ставить через uv, не `actions/setup-python`.
 - Делегирование CLI-агентам — только через хаб (`executor_submit` / `aiye-exec submit`), не прямым вызовом CLI.
+- **Задачи человеку (владелец Owner) → `executor_google_tasks_write` (action=ensure/edit/complete, список `Арена`, стабильный `key` в notes).** Отдельный Google Tasks путь с собственным OAuth по дизайну (см. `GOOGLE_TASKS.md`). Не плодить параллельные «task-to-human» инструменты — одна точка.
+- **Задачи агентам (Agentum, Hestia, …) → `executor_task_to_agent`.** Открывает gh issue в репе актора (если есть) и пишет Proteus-claim в его сущность с темой `proposed-task-<slug>-<date>`. Для акторов без публичной репы — только claim.
 
 
-Всего инструментов: 155.
+Всего инструментов: 179.
 
 
 ## Задачи агентам (submit, статус, отчёт)
@@ -69,6 +71,14 @@ Proteus: `world resolve "справка хаба"` (entity.reference.hub_tools).
 
 ## Прочее
 
+- `executor_antigravity_list` — List Antigravity conversations (IDE and agy CLI), newest first: address antigravity:<id>, title, workspace, steps.
+- `executor_antigravity_send` — Write into an EXISTING Antigravity conversation (IDE or agy CLI), address `antigravity:<conversationId>` (list them
+- `executor_projectd_runtime_artifacts` — Read stored intermediate editorial forms (P1) from the PROJECTD runtime (GET /v1/artifacts). Pass op_id to read stages
+- `executor_projectd_runtime_forms` — Run a typed PROJECTD /v1/forms contract operation (thesaurus, lifecycle, patchset, readback, criterion, function, compete, build, audit).
+- `executor_projectd_runtime_metrics` — Read p50/p95 latency and token/cost accounting per accepted edit (P5) from the PROJECTD runtime (GET /v1/metrics).
+- `executor_projectd_runtime_result` — Result of executor_projectd_runtime_run(op_id): status RUNNING, or the final typed result (DONE with text/receipt/envelope/document, or FAILED
+- `executor_projectd_runtime_run` — Run ONE editorial pass of the PROJECTD runtime over a manuscript, WITHOUT waiting: returns op_id at once; read executor_projectd_runtime_result(op_id).
+- `executor_projectd_runtime_status` — Read-only state of the PROJECTD editorial RUNTIME (the one Projectd Dock calls through its native host, op gateway-ask; Dock is only a client):
 - `executor_avito_chats`
 - `executor_avito_message_prepare`
 - `executor_avito_message_recent`
@@ -114,15 +124,22 @@ Proteus: `world resolve "справка хаба"` (entity.reference.hub_tools).
 - `executor_chat_send` — Send a message into an OPEN browser chat and PRESS SEND: ChatGPT link/chatgpt:<UUID>,
 - `executor_chat_status` — Freshness and size of the chat-memory index: per-source chat/fragment counts, last successful update, `stale` flag.
 - `executor_chat_stop` — Stop generation in this exact open browser chat. Does not stop unrelated tabs or CLI jobs.
+- `executor_code_get` — Source text of a hit of executor_code_search, read from git, with `context` extra lines on both sides.
+- `executor_code_search` — Find existing code in ANY of the owner's repositories by meaning or name, before writing it again. Query: a plain
+- `executor_code_status` — Size and freshness of the code index: repositories, files, fragments, commits, vectors still pending, last scan.
 - `executor_codex_mosaic_groups` — Read owner-reviewed Mosaic semantic folders; cannot write or merge groups.
 - `executor_codex_mosaic_projects` — Read native Codex projects and optional history roots without moving folders.
 - `executor_codex_mosaic_sessions` — Read-only search of Codex threads across local accounts, no raw conversation text.
 - `executor_codex_mosaic_status` — Read-only inventory of AORUS Codex local sessions, projects, and account classes.
 - `executor_codex_mosaic_thread` — Read one Codex thread's local metadata and source app link, never change ownership.
+- `executor_computer_use` — AORUS. Default auto selects API, HYDRA DOM, Chromium, UIA or isolated visual by target.
+- `executor_computer_use_health` — Read the live computer-use adapter status and its current scope.
 - `executor_doc_append` — APPEND Markdown (or text) at the end of a Google Doc (file = id or link), in chunks, with headings / bold / links / bullets. A write that failed
 - `executor_doc_comment` — Comments in a Google Doc (Docs API, available since 2026-09-30). file = doc id or link. op: 'add' (anchored on `quote`, the n-th `occurrence`,
 - `executor_doc_create` — CREATE a new Google Doc from Markdown (or html / text) through the hub's own Google access, not the chat's Drive connector. Headings, lists, tables,
+- `executor_doc_info` — Read-only metadata of a Google Doc or any Drive file (file = id or link): id, name, mimeType, `parents` (folder ids and names), owners,
 - `executor_doc_insert` — INSERT formatted Markdown/text before or after an exact quote in any Google Doc tab. The quote must be unique (or select occurrence),
+- `executor_doc_move` — MOVE a Google Doc (file = id or link) into a Drive folder (folder = id or link). Only the parent changes: no copy, no sharing change, no trash,
 - `executor_doc_patch_text` — Atomically apply exact non-cascading text replacements in one Google Doc tab. Each item is {find, replace,
 - `executor_doc_replace` — REPLACE the whole body of an existing Google Doc (file = id or link) with Markdown (or html / text). Same id and link; the old text stays in the Docs
 - `executor_doc_review_batch` — Apply a whole Google Docs editorial pass in ONE Hub call, avoiding a new ChatGPT write gate for every suggestion.
@@ -142,6 +159,9 @@ Proteus: `world resolve "справка хаба"` (entity.reference.hub_tools).
 - `executor_mcp_call` — Run one allowed tool of one AORUS MCP server, e.g. server="drive-fetch", tool="drive_fetch_body", arguments={...}. See executor_mcp_tools for parameters.
 - `executor_mcp_servers` — Which AORUS MCP servers and tools are reachable through executor_mcp_call (fixed allow-list).
 - `executor_mcp_tools` — Parameters (JSON schema) of the allowed tools of one server from executor_mcp_servers.
+- `executor_owned_window_uia_action` — Execute real UIA InvokePattern and ValuePattern against a fresh disposable owned WPF HWND.
+- `executor_owned_window_uia_probe` — Read UIA only from a fresh disposable owned WinForms HWND.
+- `executor_owner_queue` — What the hub is waiting on a PERSON for right now (logins, captchas of the web chats, hub alerts): the queue the Windows widget «Нужен человек» shows
 - `executor_ozon_cart` — Read the Ozon cart: every item with its title, price, quantity and tick.
 - `executor_ozon_cart_set` — Set how many of a product sit in the Ozon cart (quantity 0 removes it).
 - `executor_ozon_product` — Read one Ozon product card by SKU: title, prices, variants, stock.
@@ -151,6 +171,7 @@ Proteus: `world resolve "справка хаба"` (entity.reference.hub_tools).
 - `executor_procedures` — Catalog of registered procedures (read-only): id, title, project, allowed params, test bounds, acceptance
 - `executor_project_forecast` — READ-ONLY: how long until a project is done. remaining = open backlog items (or backlog = a .md file under C:\projects whose numbered items not marked DONE are
 - `executor_projects` — The hub's registry of projects: name, aliases and the ONE canonical checkout of each. Read-only.
+- `executor_related_passages` — Find up to ten semantically close passages in documents of other work lines.
 - `executor_repo_status` — Git state of up to 8 local repositories in ONE call, with no command text to compose: for each absolute path
 - `executor_stage` — Send LONG text in small pieces. Chats lose their tool session on big calls, so no hub_call should carry more than
 - `executor_status` — Status, receipt (when finished) and the tail of stdout/stderr for one job.
@@ -160,8 +181,12 @@ Proteus: `world resolve "справка хаба"` (entity.reference.hub_tools).
 - `executor_stream_server_stop` — Stop the WhisperLive server to free GPU memory; refuses while sessions are active unless force.
 - `executor_stream_start` — Start a live transcription session on the local GPU and return at once with session_id.
 - `executor_stream_stop` — End a live session cleanly (the tail is flushed within seconds; keep reading until finished=true).
+- `executor_swarm_exchange` — External/runtime work. publish(route=executor_...,brief,acceptance,readers=2-8 names) returns swarm_id.
+- `executor_swarm_status` — Read a shared card and descendants by sw-ID, hub:jx-ID, projectd:op_id, delivery:ID or web:order_id.
 - `executor_tabs_get` — Is this chat open now and where: address 'chatgpt:<conversationId>' from executor_tabs_list.
 - `executor_tabs_list` — Chats open right now in the owner's browsers, with where each is open. Each chat: address
+- `executor_task_to_agent` — Post a task to a Proteus actor: open a gh issue in its repo (if any) and write a Proteus claim that
+- `executor_topic_enter` — Enter a topic in mode auto|narrow|registry. Narrow resumes one work line with chat tails and current
 - `executor_transcribe` — Queue a local Whisper organ job. No language model is started.
 - `executor_transcribe_health` — Whisper service + free VRAM check. Call before executor_transcribe_start; if ok=false do not start.
 - `executor_transcribe_list` — Recent transcription jobs (newest last).
@@ -169,6 +194,7 @@ Proteus: `world resolve "справка хаба"` (entity.reference.hub_tools).
 - `executor_transcribe_status` — Job state (created/fetching/extracting/transcribing/qa/done/failed), QA and errors; transcript_chars once the text exists.
 - `executor_transcribe_submit` — Create a transcription job (does not run it). source: drive:ID[.ext] | yadisk:/path | yadisk:https://disk.yandex.ru/d/... | url:https://... | youtube:URL.
 - `executor_transcribe_text` — Transcript text in chunks (offset/limit in characters, max 60000); follow next_offset until it is null.
+- `executor_projectg` — Projectg / Тримурти + SciGit publishing research on Mint. Owner only.
 - `executor_upload_local_source` — Upload a file that lies on this host (AORUS) into a Google Drive folder, WITHOUT waiting: returns op_id at once, read the
 - `executor_upload_local_source_status` — Result of executor_upload_local_source(op_id): RUNNING, or the typed final result with the Drive file_id and read-back checksums.
 - `executor_uzda_result` — Result of an executor_chat_read / executor_uzda_* call that returned status PENDING (the browser was slow).

@@ -1,0 +1,122 @@
+{
+  "schema": "local-llm-profiles.v0.1",
+  "updated": "2026-12-26",
+  "note": "Какая локальная модель для какой работы: services/aiye-local-executor/local_backends.py --list (паспорт назначения), здесь этот список не дублируется. Профили — описание _роли_ и её параметров. Исполнитель (локальная модель или подписочный carrier) выбирается по контексту задачи. Локальные варианты — экономичный / приватный путь. Не жёсткая таблица.",
+  "profiles": {
+    "general": {
+      "description": "Классификация, извлечение, JSON, ограниченный смысловой анализ. Универсальный baseline.",
+      "local": {
+        "provider": "llamacpp",
+        "model": "qwen4-35b-a3b",
+        "endpoint": "http://127.0.0.1:8089/v1",
+        "context_tokens": 16384,
+        "max_output_tokens": 1024,
+        "temperature": 0.3,
+        "timeout_seconds": 180,
+        "think": false,
+        "notes": "2026-12-16: Qwen4 OpenUncensored IQ3_XXS, llama.cpp :8089, два слота по65536 при общем контексте131072. Тот же сервер, что у агента хаба local и шлюза OpenClaw; один набор весов. Профиль использует до16384 токенов. think:false = chat_template_kwargs.enable_thinking=false."
+      },
+      "subscription_alternatives": [
+        "cursor:sonnet-4.6",
+        "codex:gpt-5.6-sol",
+        "kilo:minimax-*"
+      ]
+    },
+    "reasoning": {
+      "description": "Более содержательные, медленные прогоны с thinking / step-by-step. Та же модель, что general, но с большим бюджетом.",
+      "local": {
+        "provider": "llamacpp",
+        "model": "qwen4-35b-a3b",
+        "endpoint": "http://127.0.0.1:8089/v1",
+        "context_tokens": 32768,
+        "max_output_tokens": 4096,
+        "temperature": 0.4,
+        "timeout_seconds": 600,
+        "think": true,
+        "notes": "Тот же Qwen4 на llama-server :8089. Thinking включён через chat_template_kwargs."
+      },
+      "subscription_alternatives": [
+        "cursor:opus",
+        "codex:o3-style"
+      ]
+    },
+    "embedding": {
+      "description": "Векторные embedding'и для memory search, similarity, кластеринг.",
+      "local": {
+        "provider": "ollama",
+        "model": "qwen3-embedding:0.6b",
+        "context_tokens": 512,
+        "max_output_tokens": 0,
+        "endpoint": "http://127.0.0.1:11434/api/embeddings",
+        "notes": "Использовать только для embeddings, не для chat"
+      },
+      "subscription_alternatives": [
+        "openai:text-embedding-3-small (paid, избегать)",
+        "minimax:embedding"
+      ]
+    }
+  },
+  "remote_providers": {
+    "tyumgu": {
+      "description": "TyumGU shared vLLM — production primary for LitOps/Quinta/Mindfield/Dedalum/PROJECTB/Server1. Owner-gated (default_open since 2026-10-14; read `aorus-llm gate status`).",
+      "gate": "owner",
+      "litellm_model": "openai/qwen3.8-27b-w4a16-awq",
+      "base_url": "http://192.0.2.50:8088/v1",
+      "api_key": "secret://llm/tyumgu/queue-token",
+      "temperature": 0.3,
+      "notes": "Plain HTTP to a public IP: token and prompts travel unencrypted. Token source: TYUMGU_QUEUE_TOKEN in server1-backend env on the prod VM. Model may answer in reasoning_content."
+    },
+    "mai": {
+      "description": "Qwen MAI — Moscow Aviation Institute OpenAI-compatible LiteLLM proxy. Owner-gated (default_open since 2026-10-24; read `aorus-llm gate status`).",
+      "gate": "owner",
+      "litellm_model": "openai/qwen3.8-27b",
+      "base_url": "https://api-ai.mai.ru/v1",
+      "api_key": "secret://llm/mai/api-key",
+      "ca_bundle": "C:\\AI\\llm\\certs\\aorus-llm-gigachat-ca-bundle.pem",
+      "temperature": 0.3,
+      "notes": "Prefer api-ai.mai.ru (SAN of *.mai.ru). Windows does not trust the Russian Trusted CA; pass the shared GigaChat/MAI bundle. Do not send reasoning_effort to Qwen3.5-122B-A10B or qwen3.6-35b-a3b."
+    },
+    "gigachat_ultra": {
+      "description": "Owner's personal GigaChat, Ultra model (separate limits from Max; used in Projectf production as GIGACHAT_ULTRA_PRODUCTION). Behind the gigachat owner gate.",
+      "gate": "owner",
+      "litellm_model": "gigachat/GigaChat-3-Ultra",
+      "base_url": "https://api.giga.chat/v1",
+      "api_key": "secret://llm/gigachat/auth-key",
+      "ca_bundle": "C:\\AI\\llm\\certs\\aorus-llm-gigachat-ca-bundle.pem",
+      "temperature": 0.3,
+      "notes": "Model id from Projectf tests/cache (GigaChat-3-Ultra, ~3.4k mentions). Same key and gate as gigachat (Max)."
+    },
+    "anthropic_api": {
+      "description": "Anthropic API via a key from the Team Console org — draws the plan's monthly API credits (up to $500 pooled, scheme of 2026-10-07). Owner-gated.",
+      "gate": "owner",
+      "litellm_model": "anthropic/claude-sonnet-5-5",
+      "base_url": "https://api.anthropic.com",
+      "api_key": "secret://llm/anthropic/api-key",
+      "temperature": 0.3,
+      "notes": "Key not created yet: owner creates it in console.anthropic.com under the Team org, then `aorus-llm put-secret secret://llm/anthropic/api-key`. Credits must be claimed in Console per reports."
+    },
+    "gigachat": {
+      "description": "Owner's personal GigaChat (Sber), Max model, configured for Projectf. Owner-gated: closed by default.",
+      "gate": "owner",
+      "litellm_model": "gigachat/GigaChat-2-Max",
+      "base_url": "https://api.giga.chat/v1",
+      "api_key": "secret://llm/gigachat/auth-key",
+      "ca_bundle": "C:\\AI\\llm\\certs\\aorus-llm-gigachat-ca-bundle.pem",
+      "temperature": 0.3,
+      "notes": "Config mirrors Projectf's working .env (C:\\projects\\Projectf\\code\\projectf-app\\.env): model GigaChat-2-Max, base https://api.giga.chat/v1, OAuth https://ngw.devices.sberbank.ru:9443/api/v2/oauth, scope GIGACHAT_API_PERS. LiteLLM disables TLS verification for the OAuth call (Russian CA); Projectf's CA bundle is no longer on disk."
+    }
+  },
+  "policies": {
+    "one_heavy_process": "Не запускать несколько inference-задач параллельно на одной модели. Модели держать по одной в VRAM.",
+    "keep_alive": "OLLAMA_KEEP_ALIVE=0 в env выгружает модель сразу; для нормальной работы поставить 5m или больше через реестр Windows.",
+    "no_paid_fallback": "При недостатке подписочного лимита — предпочесть локальную модель или явную остановку. Не автопополнение, не Platform API keys.",
+    "context_start_small": "Первый прогон нового профиля — на минимальном заявленном context. Расширять после замера VRAM и скорости.",
+    "russian_by_default": "Основной язык взаимодействия и промптов — русский."
+  },
+  "verdict_enum": {
+    "PASS": "Транспорт отработал + результат подтверждён независимой проверкой (schema / test / внешняя валидация)",
+    "FAIL": "Модель или транспорт нарушили проверяемый контракт",
+    "UNKNOWN": "Данных для смыслового решения недостаточно; не путать с FAIL",
+    "NO-GO": "Требуемая возможность провайдера отсутствует или несовместима с задачей"
+  }
+}

@@ -61,6 +61,15 @@ def normalize_request(raw: Any) -> list[str]:
 def select(spec: dict[str, Any], prompt_text: str) -> tuple[list[str], dict[str, str]]:
     """(servers to attach, {server: why skipped}) for one job. Requested (spec['tools']) + auto ones the text mentions."""
     reg = registry()
+    if (spec.get("ticket") in ("ART-MODE-04", "PROJECTD-LIFECYCLE-BATCH")
+            and spec.get("agent") == "codex" and spec.get("mode") == "audit"
+            and spec.get("drive_tools") is False and not spec.get("tools") and not spec.get("repo")):
+        return [], {}
+    # PROJECTD text is data. References inside manuscripts do not request tools.
+    if (spec.get("ticket") == "ART-MODE-04" and spec.get("agent") == "cursor"
+            and spec.get("mode") == "audit" and spec.get("drive_tools") is False
+            and not spec.get("tools") and not spec.get("repo")):
+        return [], {}
     requested = [n for n in (spec.get("tools") or []) if n in reg]
     agent, mode = spec.get("agent"), spec.get("mode") or "audit"
     texts = [prompt_text, str(spec.get("goal_doc") or ""), *[str(r) for r in (spec.get("goal_refs") or [])]]

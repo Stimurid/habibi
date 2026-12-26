@@ -38,6 +38,14 @@ class PlanLoopTests(unittest.TestCase):
         (self.root / "logs").mkdir()
         self.repo = str(Path(__file__).resolve().parents[2])
         self.sha = subprocess.check_output(["git", "-C", self.repo, "rev-parse", "HEAD"], text=True).strip()
+        # The repository under test is "this checkout", wherever it lives (canonical tree, a job worktree, a sleepwalk clone). Without this the
+        # Branch Manager holds every non-canonical path ("repository is not mapped to a canonical Hub project") and 8 tests fail outside the
+        # canonical directory (bug-01MAAY30Y5, 2026-12-21).
+        import project_registry
+        registry = patch.object(project_registry, "load", return_value={
+            "projects": [{"name": "aorus-ecosystem-live", "aliases": [], "path": self.repo, "default_ref": "master"}], "duplicates": []})
+        registry.start()
+        self.addCleanup(registry.stop)
         self.pid = "pl-" + "a" * 12
         self.source = "jx-" + "1" * 12
         self.plan = {"plan_id": self.pid, "state": "ACCEPTED", "repo": self.repo, "ref": self.sha,
@@ -90,6 +98,50 @@ class PlanLoopTests(unittest.TestCase):
 
     def tick(self):
         return loop.tick(self.root, self.submit, ex.json_read_safe, ex.json_write)
+
+    # ---- 2026-12-24: plan files are parsed once and again only when they change
+    def plan_reads(self):
+        real, seen = loop._read, []
+        def spy(path):
+            seen.append(Path(path).name)
+            return real(path)
+        return seen, patch.object(loop, "_read", side_effect=spy)
+
+    def test_unchanged_plans_are_not_parsed_again(self):
+        path = self.root / "plans" / (self.pid + ".json")
+        self.write(path, {**self.plan, "state": "PROPOSED"})
+        self.tick()
+        seen, spy = self.plan_reads()
+        with spy:
+            self.tick()
+            self.assertEqual(seen, [])
+            self.write(path, self.plan)                       # accepted now: seen on the very next pass
+            self.tick()
+        self.assertIn(path.name, seen)
+        self.assertEqual(len(self.created), 1)
+
+    def test_deleted_plan_leaves_the_cache(self):
+        self.write(self.root / "plans" / ("pl-" + "b" * 12 + ".json"), {"state": "PROPOSED"})
+        self.tick()
+        (self.root / "plans" / ("pl-" + "b" * 12 + ".json")).unlink()
+        self.tick()
+        self.assertFalse([k for k in loop._PARSED[str(self.root)] if "b" * 12 in k])
+
+    def test_settled_plan_is_skipped_without_the_lock_until_its_state_changes(self):
+        state = self.root / "state" / "plan_loops" / (self.pid + ".json")
+        self.write(state, {"schema": loop.SCHEMA, "plan_id": self.pid, "moves": {"m1": {"verdict": "PASS"}}})
+        with patch.object(loop, "_plan_lock", side_effect=AssertionError("nothing to do here")):
+            self.assertEqual(self.tick(), [])
+        state.unlink()
+        self.tick()
+        self.assertEqual(len(self.created), 1)
+
+    def test_corrupt_state_is_still_reported(self):
+        state = self.root / "state" / "plan_loops" / (self.pid + ".json")
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text("{broken", encoding="utf-8")
+        self.tick()
+        self.assertEqual(json.loads((state.parent / (self.pid + ".blocked.json")).read_text(encoding="utf-8"))["verdict"], "BLOCKED")
 
     def accept_real_chain(self):
         """Use plan.accept and the real submit validation for the original chain."""
